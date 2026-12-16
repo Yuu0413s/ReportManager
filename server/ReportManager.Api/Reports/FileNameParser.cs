@@ -102,7 +102,7 @@ public static class FileNameParser
     // 改行や見えない文字（ゼロ幅スペースなど）が入った「A病院」を、見た目が同じ別の施設として登録しないため。
     // 行区切り・段落区切りは制御文字ではないが、改行として表示されるので一緒に弾く。
     // U+FFFD を含めるのは、文字コードの食い違いで化けた名前をそのまま登録しないため。
-    // char ではなく Rune で見るのは、BMP の外にある書式文字（U+E0001 など）を取りこぼさず、サロゲートペアの漢字（𠮷）を誤って弾かないため
+    // char ではなく Rune で見るのは、BMP の外にある書式文字（U+E0001 など）を取りこぼさないため（char ごとだと、2つに分かれた片方ずつが「サロゲート」に分類され、書式文字として判定されない）
     private static bool IsForbiddenInFacilityName(Rune rune) =>
         Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control
             or UnicodeCategory.Format

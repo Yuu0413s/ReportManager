@@ -89,7 +89,7 @@ public class FileNameParserTests
     [Fact]
     public void サロゲートペアの漢字を含む施設名を読み取れる()
     {
-        // 「𠮷」U+20BB7 は char 2つで1文字。char ごとに見る判定に戻すと、片方ずつが「サロゲート」に分類されて誤って弾かれうる
+        // 「𠮷」U+20BB7 は char 2つで1文字になる普通の漢字。使えない文字として弾かないことを確かめる
         var parseResult = FileNameParser.Parse("作業報告書_\U00020BB7野家_20261216.docx");
 
         Assert.Equal(new FileNameParseResult.Parsed("\U00020BB7野家", WorkDate, 0), parseResult);
