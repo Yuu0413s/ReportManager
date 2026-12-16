@@ -1,0 +1,143 @@
+/* デザインの決めごと。ここに無い値を各部品で新しく使わない（0 と 100% は除く） */
+:root {
+	/* 赤は至急の表示（#5）に取っておくので、強調色は赤から遠い藍色にする */
+	--color-accent: #1e3a8a;
+	--color-text: #222222;
+	--color-text-sub: #666666;
+	--color-line: #d9d9d9;
+	--color-surface: #f5f5f5;
+	--color-background: #ffffff;
+
+	/* Web フォントを読み込まないのは、社内のネットワークから外のサーバーに届くか分からないため。
+	   BIZ UDPGothic は Windows 10/11 に最初から入っている */
+	--font-family: "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+
+	--font-size-small: 12px;
+	--font-size-table: 14px;
+	--font-size-body: 16px;
+	--font-size-heading: 20px;
+
+	--font-weight-body: 400;
+	--font-weight-bold: 600;
+
+	--line-height-body: 1.7;
+	--line-height-heading: 1.4;
+	--letter-spacing: 0.02em;
+
+	--space-4: 4px;
+	--space-8: 8px;
+	--space-12: 12px;
+	--space-16: 16px;
+	--space-24: 24px;
+	--space-32: 32px;
+
+	--radius: 4px;
+
+	--border-width: 1px;
+	--focus-ring-width: 2px;
+	--focus-ring-offset: 1px;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--color-background);
+	color: var(--color-text);
+	font-family: var(--font-family);
+	font-size: var(--font-size-body);
+	font-weight: var(--font-weight-body);
+	line-height: var(--line-height-body);
+	letter-spacing: var(--letter-spacing);
+}
+
+.report-page {
+	padding: var(--space-24);
+}
+
+.report-page__heading {
+	margin: 0 0 var(--space-16);
+	font-size: var(--font-size-heading);
+	font-weight: var(--font-weight-bold);
+	line-height: var(--line-height-heading);
+}
+
+/* ---- 施設と並び順のプルダウン ---- */
+
+.report-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-24);
+	margin-bottom: var(--space-24);
+}
+
+.report-filters__field {
+	display: flex;
+	align-items: center;
+	gap: var(--space-8);
+	font-size: var(--font-size-table);
+}
+
+.report-filters__select {
+	padding: var(--space-4) var(--space-8);
+	border: var(--border-width) solid var(--color-line);
+	border-radius: var(--radius);
+	background: var(--color-background);
+	color: var(--color-text);
+	font: inherit;
+}
+
+.report-filters__select:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-accent);
+	outline-offset: var(--focus-ring-offset);
+}
+
+/* ---- 一覧の表 ---- */
+
+.report-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--font-size-table);
+}
+
+.report-table th,
+.report-table td {
+	padding: var(--space-8) var(--space-12);
+	border-bottom: var(--border-width) solid var(--color-line);
+	text-align: left;
+	vertical-align: top;
+}
+
+.report-table th {
+	background: var(--color-surface);
+	font-weight: var(--font-weight-bold);
+	white-space: nowrap;
+}
+
+/* 数字の列は桁の幅をそろえ、折り返さない */
+.report-table__date,
+.report-table__amount {
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+/* text-align は .report-table td より強くするため、th・td を付けて書く */
+th.report-table__amount,
+td.report-table__amount {
+	text-align: right;
+}
+
+/* 手を付けていない報告書に気づけるよう、未選択だけ強調色にする */
+.report-table__unselected {
+	color: var(--color-accent);
+}
+
+/* ---- 読み込み中・0件・失敗のメッセージ ---- */
+
+.report-message {
+	margin: 0;
+	color: var(--color-text-sub);
+	font-size: var(--font-size-body);
+}
