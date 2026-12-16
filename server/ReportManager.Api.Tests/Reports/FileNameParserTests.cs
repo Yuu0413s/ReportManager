@@ -1,0 +1,203 @@
+using ReportManager.Api.Reports;
+
+namespace ReportManager.Api.Tests.Reports;
+
+public class FileNameParserTests
+{
+    private static readonly DateOnly WorkDate = new(2026, 12, 16);
+
+    // ---- 読み取れるもの ----
+
+    [Fact]
+    public void 連番の無いファイル名から施設名と作業日を取り出し連番を0にする()
+    {
+        var result = FileNameParser.Parse("作業報告書_A病院_20261216.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("A病院", WorkDate, 0), result);
+    }
+
+    [Fact]
+    public void 連番付きのファイル名から連番を取り出す()
+    {
+        var result = FileNameParser.Parse("作業報告書_A病院_20261216-2.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("A病院", WorkDate, 2), result);
+    }
+
+    [Fact]
+    public void 施設名に下線を含むファイル名から下線ごと施設名を取り出す()
+    {
+        var result = FileNameParser.Parse("作業報告書_A_B病院_20261216.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("A_B病院", WorkDate, 0), result);
+    }
+
+    [Fact]
+    public void 全角英字の施設名を半角にそろえる()
+    {
+        var result = FileNameParser.Parse("作業報告書_Ａ病院_20261216.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("A病院", WorkDate, 0), result);
+    }
+
+    [Fact]
+    public void 半角カナの施設名を全角カナにそろえる()
+    {
+        var result = FileNameParser.Parse("作業報告書_ｶﾞｽ病院_20261216.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("ガス病院", WorkDate, 0), result);
+    }
+
+    [Fact]
+    public void 区切りと日付と拡張子が全角でも読み取れる()
+    {
+        var result = FileNameParser.Parse("作業報告書＿A病院＿２０２６１２１６－２．ｄｏｃｘ");
+
+        Assert.Equal(new FileNameParseResult.Parsed("A病院", WorkDate, 2), result);
+    }
+
+    [Theory]
+    [InlineData("作業報告書_ A病院 _20261216.docx")] // 半角空白
+    [InlineData("作業報告書_　A病院　_20261216.docx")] // 全角空白
+    [InlineData("作業報告書_\tA病院\t_20261216.docx")] // タブ
+    public void 施設名の前後の空白を取り除く(string fileName)
+    {
+        var result = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Parsed("A病院", WorkDate, 0), result);
+    }
+
+    [Fact]
+    public void 施設名の途中の空白は残す()
+    {
+        var result = FileNameParser.Parse("作業報告書_A 病院_20261216.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("A 病院", WorkDate, 0), result);
+    }
+
+    [Fact]
+    public void 濁点が分かれた施設名を1文字の濁点の施設名と同じにする()
+    {
+        // 入力は Mac で作ったファイル名の形（「か」U+304B ＋ 結合用の濁点 U+3099）。
+        // エディタが1文字にまとめてしまわないよう、見た目ではなく \u で書く。
+        // 期待値は1文字の「が」U+304C で書く（Parse した結果どうしを比べると、両方分かれたままでも通ってしまうため）
+        var result = FileNameParser.Parse("作業報告書_がス病院_20261216.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("がス病院", WorkDate, 0), result);
+    }
+
+    [Fact]
+    public void 拡張子が大文字でも読み取れる()
+    {
+        var result = FileNameParser.Parse("作業報告書_A病院_20261216.DOCX");
+
+        Assert.Equal(new FileNameParseResult.Parsed("A病院", WorkDate, 0), result);
+    }
+
+    [Fact]
+    public void うるう年の2月29日を読み取れる()
+    {
+        var result = FileNameParser.Parse("作業報告書_A病院_20240229.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("A病院", new DateOnly(2024, 2, 29), 0), result);
+    }
+
+    // ---- 形式違い ----
+
+    [Theory]
+    [InlineData("作業報告書_A病院_20261216.doc")]
+    [InlineData("作業報告書_A病院_20261216.pdf")]
+    [InlineData("作業報告書_A病院_20261216")]
+    [InlineData("作業報告書_A病院_20261216.docx.pdf")]
+    [InlineData("作業報告書_A病院_20261216.docxx")]
+    [InlineData("")]
+    public void 拡張子がdocxでないと拡張子違いになる(string fileName)
+    {
+        var result = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Invalid(FileNameError.InvalidExtension), result);
+    }
+
+    [Theory]
+    [InlineData("報告書_A病院_20261216.docx")]
+    [InlineData("作業報告書A病院_20261216.docx")]
+    [InlineData("A病院_20261216.docx")]
+    public void 先頭が作業報告書_でないと先頭違いになる(string fileName)
+    {
+        var result = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Invalid(FileNameError.InvalidPrefix), result);
+    }
+
+    [Theory]
+    [InlineData("作業報告書_A病院_2026121.docx")] // 7桁
+    [InlineData("作業報告書_A病院_202612161.docx")] // 9桁
+    [InlineData("作業報告書_A病院_2026121a.docx")] // 数字でない文字を含む
+    [InlineData("作業報告書_A病院.docx")] // 日付の部分が無い
+    [InlineData("作業報告書_A病院_٢٠٢٦١٢١٦.docx")] // アラビア数字の 20261216
+    public void 日付が8桁の数字でないと日付の形式違いになる(string fileName)
+    {
+        var result = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Invalid(FileNameError.InvalidDateFormat), result);
+    }
+
+    [Theory]
+    [InlineData("作業報告書_A病院_20261332.docx")] // 13月32日
+    [InlineData("作業報告書_A病院_20260230.docx")] // 2月30日
+    [InlineData("作業報告書_A病院_20250229.docx")] // うるう年でない年の2月29日
+    [InlineData("作業報告書_A病院_00000101.docx")] // 0年
+    public void 存在しない日付だと存在しない日付になる(string fileName)
+    {
+        var result = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Invalid(FileNameError.NonexistentDate), result);
+    }
+
+    [Theory]
+    [InlineData("作業報告書__20261216.docx")] // 施設名が無い
+    [InlineData("作業報告書_ _20261216.docx")] // 半角空白だけ
+    [InlineData("作業報告書_　_20261216.docx")] // 全角空白だけ
+    [InlineData("作業報告書_20261216.docx")] // 施設名と日付の区切りが無い
+    public void 施設名が空だと施設名が空になる(string fileName)
+    {
+        var result = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Invalid(FileNameError.EmptyFacilityName), result);
+    }
+
+    [Theory]
+    [InlineData("作業報告書_A病院_20261216-0.docx")]
+    [InlineData("作業報告書_A病院_20261216-01.docx")] // 先頭が 0
+    [InlineData("作業報告書_A病院_20261216-a.docx")]
+    [InlineData("作業報告書_A病院_20261216-.docx")] // 空
+    [InlineData("作業報告書_A病院_20261216-1-2.docx")]
+    [InlineData("作業報告書_A病院_20261216-99999999999.docx")] // int に収まらない
+    [InlineData("作業報告書_A病院_20261216-+1.docx")]
+    [InlineData("作業報告書_A病院_20261216-٣.docx")] // アラビア数字の 3
+    public void 連番がゼロか数字でないと連番の形式違いになる(string fileName)
+    {
+        var result = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Invalid(FileNameError.InvalidSequenceNumber), result);
+    }
+
+    [Theory]
+    [InlineData("報告書_A病院_20261332.doc", FileNameError.InvalidExtension)] // 拡張子・先頭・日付
+    [InlineData("報告書__20261332.docx", FileNameError.InvalidPrefix)] // 先頭・日付・施設名
+    [InlineData("作業報告書__20261332.docx", FileNameError.NonexistentDate)] // 日付・施設名
+    public void 理由が2つあるときは先に確かめる理由を返す(string fileName, FileNameError expectedError)
+    {
+        var result = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Invalid(expectedError), result);
+    }
+
+    // ---- 呼ぶ側の誤り ----
+
+    [Fact]
+    public void nullを渡すと例外になる()
+    {
+        Assert.Throws<ArgumentNullException>(() => FileNameParser.Parse(null!));
+    }
+}
