@@ -2,7 +2,6 @@ import type { BillingInstruction, ReportResponse } from "../api/reports.ts";
 
 const notePreviewLength = 20;
 
-// 備考や金額など、値が無いときに出す印
 const emptyValueLabel = "-";
 
 const amountFormat = new Intl.NumberFormat("ja-JP");
