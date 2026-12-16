@@ -22,7 +22,8 @@ export default function App() {
 	const [facilities, setFacilities] = useState<string[]>([]);
 	const [isFacilitiesFailed, setIsFacilitiesFailed] = useState(false);
 
-	// 施設名の一覧は画面を開いたときに1回だけ読む
+	// 施設や並び順を変えても、施設名の一覧は読み直さない。
+	// 報告書を足したあとに新しい施設名を出すのは、一覧の自動更新（#7）で扱う
 	useEffect(() => {
 		const controller = new AbortController();
 		fetchFacilities(controller.signal)
@@ -50,7 +51,9 @@ export default function App() {
 		return () => controller.abort();
 	}, [facility, sort]);
 
-	// 条件を変えたら、新しい一覧が届くまで前の条件の一覧を出さない
+	// 条件を変えたら、新しい一覧が届くまで前の条件の一覧を出さない。
+	// 読み込み中に戻すのを上の useEffect の中にまとめないのは、effect が描画のあとに動くため、
+	// 新しい条件のプルダウンと前の条件の表が一瞬並んで見えてしまうから
 	function selectFacility(selectedFacility: string | null) {
 		setFacility(selectedFacility);
 		setReportsState(loadingState);

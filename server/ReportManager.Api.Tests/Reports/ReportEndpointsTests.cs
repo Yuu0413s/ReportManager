@@ -60,7 +60,7 @@ public sealed class ReportEndpointsTests : IDisposable
             BuildReport("A病院", Day17),
             BuildReport("A病院", Day16));
 
-        var reports = await ListReportsAsync("/api/reports");
+        var reports = await FetchReportsAsync("/api/reports");
 
         Assert.Equal([Day17, Day16, Day15], reports.Select(report => report.WorkDate));
     }
@@ -73,7 +73,7 @@ public sealed class ReportEndpointsTests : IDisposable
             BuildReport("A病院", Day17),
             BuildReport("A病院", Day16));
 
-        var reports = await ListReportsAsync("/api/reports?sort=newest");
+        var reports = await FetchReportsAsync("/api/reports?sort=newest");
 
         Assert.Equal([Day17, Day16, Day15], reports.Select(report => report.WorkDate));
     }
@@ -86,7 +86,7 @@ public sealed class ReportEndpointsTests : IDisposable
             BuildReport("A病院", Day17),
             BuildReport("A病院", Day15));
 
-        var reports = await ListReportsAsync("/api/reports?sort=oldest");
+        var reports = await FetchReportsAsync("/api/reports?sort=oldest");
 
         Assert.Equal([Day15, Day16, Day17], reports.Select(report => report.WorkDate));
     }
@@ -101,7 +101,7 @@ public sealed class ReportEndpointsTests : IDisposable
             BuildReport("A病院", Day16, sequenceNumber: 2),
             BuildReport("A病院", Day16, sequenceNumber: 1));
 
-        var reports = await ListReportsAsync($"/api/reports?sort={sort}");
+        var reports = await FetchReportsAsync($"/api/reports?sort={sort}");
 
         Assert.Equal(
             [("A病院", 1), ("A病院", 2), ("B病院", 0)],
@@ -130,7 +130,7 @@ public sealed class ReportEndpointsTests : IDisposable
             BuildReport("B病院", Day16),
             BuildReport("A病院", Day17));
 
-        var reports = await ListReportsAsync($"/api/reports?facility={Uri.EscapeDataString("A病院")}");
+        var reports = await FetchReportsAsync($"/api/reports?facility={Uri.EscapeDataString("A病院")}");
 
         Assert.Equal([Day17, Day15], reports.Select(report => report.WorkDate));
         Assert.All(reports, report => Assert.Equal("A病院", report.FacilityName));
@@ -141,7 +141,7 @@ public sealed class ReportEndpointsTests : IDisposable
     {
         await SaveReportsAsync(BuildReport("A病院", Day16));
 
-        var reports = await ListReportsAsync($"/api/reports?facility={Uri.EscapeDataString("C病院")}");
+        var reports = await FetchReportsAsync($"/api/reports?facility={Uri.EscapeDataString("C病院")}");
 
         Assert.Empty(reports);
     }
@@ -153,7 +153,7 @@ public sealed class ReportEndpointsTests : IDisposable
             BuildReport("A病院", Day15),
             BuildReport("B病院", Day16));
 
-        var reports = await ListReportsAsync("/api/reports?facility=");
+        var reports = await FetchReportsAsync("/api/reports?facility=");
 
         Assert.Equal(["B病院", "A病院"], reports.Select(report => report.FacilityName));
     }
@@ -171,7 +171,7 @@ public sealed class ReportEndpointsTests : IDisposable
         report.IsBilled = false;
         await SaveReportsAsync(report);
 
-        using var json = await ListReportsAsJsonAsync();
+        using var json = await FetchReportsJsonAsync();
         var item = json.RootElement[0];
 
         Assert.Equal(JsonValueKind.Number, item.GetProperty("id").ValueKind);
@@ -190,7 +190,7 @@ public sealed class ReportEndpointsTests : IDisposable
     {
         await SaveReportsAsync(BuildReport("A病院", Day16));
 
-        using var json = await ListReportsAsJsonAsync();
+        using var json = await FetchReportsJsonAsync();
 
         Assert.Equal(JsonValueKind.Null, json.RootElement[0].GetProperty("billingInstruction").ValueKind);
     }
@@ -200,7 +200,7 @@ public sealed class ReportEndpointsTests : IDisposable
     {
         await SaveReportsAsync(BuildReport("A病院", Day16));
 
-        using var json = await ListReportsAsJsonAsync();
+        using var json = await FetchReportsJsonAsync();
         var propertyNames = json.RootElement[0].EnumerateObject().Select(property => property.Name).Order();
 
         Assert.Equal(
@@ -213,7 +213,7 @@ public sealed class ReportEndpointsTests : IDisposable
     [Fact]
     public async Task 報告書が無いとき施設名の一覧は空の配列を返す()
     {
-        var facilities = await ListFacilitiesAsync();
+        var facilities = await FetchFacilitiesAsync();
 
         Assert.Empty(facilities);
     }
@@ -226,11 +226,15 @@ public sealed class ReportEndpointsTests : IDisposable
             BuildReport("A病院", Day16),
             BuildReport("A病院", Day16, sequenceNumber: 1));
 
-        var facilities = await ListFacilitiesAsync();
+        var facilities = await FetchFacilitiesAsync();
 
         Assert.Equal(["A病院"], facilities);
     }
 
+    // このテストは、ListFacilities の OrderBy を消しても通ってしまう。
+    // ユニーク制約のインデックスの先頭の列が FacilityName なので、SQLite は DISTINCT をこのインデックスの順に読んで答え、
+    // ORDER BY が無くても施設名の順になるため。SQLite は ORDER BY の無い順を約束していないので、OrderBy は消さない。
+    // 生成された SQL の文字列で ORDER BY を確かめる形は、内部の形を確かめることになるので採らなかった
     [Fact]
     public async Task 施設名の一覧は施設名の順に並べて返す()
     {
@@ -239,7 +243,7 @@ public sealed class ReportEndpointsTests : IDisposable
             BuildReport("B病院", Day16),
             BuildReport("A病院", Day17));
 
-        var facilities = await ListFacilitiesAsync();
+        var facilities = await FetchFacilitiesAsync();
 
         // 文字コードの順なので、英字がひらがなより前に来る
         Assert.Equal(["A病院", "B病院", "さくら病院"], facilities);
@@ -253,21 +257,21 @@ public sealed class ReportEndpointsTests : IDisposable
         await db.SaveChangesAsync();
     }
 
-    private async Task<List<ReportResponse>> ListReportsAsync(string url)
+    private async Task<List<ReportResponse>> FetchReportsAsync(string url)
     {
         var response = await client.GetAsync(url);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<List<ReportResponse>>(JsonOptions))!;
     }
 
-    private async Task<JsonDocument> ListReportsAsJsonAsync()
+    private async Task<JsonDocument> FetchReportsJsonAsync()
     {
         var response = await client.GetAsync("/api/reports");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
 
-    private async Task<List<string>> ListFacilitiesAsync()
+    private async Task<List<string>> FetchFacilitiesAsync()
     {
         var response = await client.GetAsync("/api/facilities");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

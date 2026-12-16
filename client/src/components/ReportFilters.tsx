@@ -1,6 +1,6 @@
 import type { ReportSortOrder } from "../api/reports.ts";
 
-// 「すべて」の値。サーバーは facility が空なら絞り込まない
+// <select> の値は文字列しか持てないので、「すべて」は空文字で表し、親には null で渡す
 const allFacilitiesValue = "";
 
 export function ReportFilters({

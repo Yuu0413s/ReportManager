@@ -1,4 +1,4 @@
-/* デザインの決めごと。ここに無い値を各部品で新しく使わない */
+/* デザインの決めごと。ここに無い値を各部品で新しく使わない（0 と 100% は除く） */
 :root {
 	/* 赤は至急の表示（#5）に取っておくので、強調色は赤から遠い藍色にする */
 	--color-accent: #1e3a8a;
@@ -17,6 +17,13 @@
 	--font-size-body: 16px;
 	--font-size-heading: 20px;
 
+	--font-weight-body: 400;
+	--font-weight-bold: 600;
+
+	--line-height-body: 1.7;
+	--line-height-heading: 1.4;
+	--letter-spacing: 0.02em;
+
 	--space-4: 4px;
 	--space-8: 8px;
 	--space-12: 12px;
@@ -25,6 +32,10 @@
 	--space-32: 32px;
 
 	--radius: 4px;
+
+	--border-width: 1px;
+	--focus-ring-width: 2px;
+	--focus-ring-offset: 1px;
 }
 
 * {
@@ -37,9 +48,9 @@ body {
 	color: var(--color-text);
 	font-family: var(--font-family);
 	font-size: var(--font-size-body);
-	font-weight: 400;
-	line-height: 1.7;
-	letter-spacing: 0.02em;
+	font-weight: var(--font-weight-body);
+	line-height: var(--line-height-body);
+	letter-spacing: var(--letter-spacing);
 }
 
 .report-page {
@@ -49,8 +60,8 @@ body {
 .report-page__heading {
 	margin: 0 0 var(--space-16);
 	font-size: var(--font-size-heading);
-	font-weight: 600;
-	line-height: 1.4;
+	font-weight: var(--font-weight-bold);
+	line-height: var(--line-height-heading);
 }
 
 /* ---- 施設と並び順のプルダウン ---- */
@@ -71,7 +82,7 @@ body {
 
 .report-filters__select {
 	padding: var(--space-4) var(--space-8);
-	border: 1px solid var(--color-line);
+	border: var(--border-width) solid var(--color-line);
 	border-radius: var(--radius);
 	background: var(--color-background);
 	color: var(--color-text);
@@ -79,8 +90,8 @@ body {
 }
 
 .report-filters__select:focus-visible {
-	outline: 2px solid var(--color-accent);
-	outline-offset: 1px;
+	outline: var(--focus-ring-width) solid var(--color-accent);
+	outline-offset: var(--focus-ring-offset);
 }
 
 /* ---- 一覧の表 ---- */
@@ -94,22 +105,19 @@ body {
 .report-table th,
 .report-table td {
 	padding: var(--space-8) var(--space-12);
-	border-bottom: 1px solid var(--color-line);
+	border-bottom: var(--border-width) solid var(--color-line);
 	text-align: left;
 	vertical-align: top;
 }
 
 .report-table th {
 	background: var(--color-surface);
-	font-weight: 600;
+	font-weight: var(--font-weight-bold);
 	white-space: nowrap;
 }
 
-.report-table__date {
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-}
-
+/* 数字の列は桁の幅をそろえ、折り返さない */
+.report-table__date,
 .report-table__amount {
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;

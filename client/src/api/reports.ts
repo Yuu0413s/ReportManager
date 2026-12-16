@@ -1,9 +1,11 @@
-// サーバーの ReportManager.Api/Reports/ReportResponse.cs と同じ形
+// サーバーの ReportManager.Api/Reports/Report.cs の enum と同じ値
 export type BillingInstruction =
 	"NoBilling" | "WithEstimate" | "WithoutEstimate";
 
+// サーバーの ReportManager.Api/Reports/ReportEndpoints.cs が受け付ける sort の値
 export type ReportSortOrder = "newest" | "oldest";
 
+// サーバーの ReportManager.Api/Reports/ReportResponse.cs と同じ形
 export type ReportResponse = {
 	id: number;
 	facilityName: string;
@@ -23,12 +25,12 @@ export async function fetchReports(options: {
 	sort: ReportSortOrder;
 	signal?: AbortSignal;
 }): Promise<ReportResponse[]> {
-	const params = new URLSearchParams({ sort: options.sort });
+	const searchParameters = new URLSearchParams({ sort: options.sort });
 	if (options.facility !== null) {
-		params.set("facility", options.facility);
+		searchParameters.set("facility", options.facility);
 	}
 
-	const response = await fetch(`/api/reports?${params}`, {
+	const response = await fetch(`/api/reports?${searchParameters}`, {
 		signal: options.signal,
 	});
 	if (!response.ok) {
