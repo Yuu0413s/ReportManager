@@ -87,6 +87,15 @@ public class FileNameParserTests
     }
 
     [Fact]
+    public void サロゲートペアの漢字を含む施設名を読み取れる()
+    {
+        // 「𠮷」U+20BB7 は char 2つで1文字。char ごとに見る判定に戻すと、片方ずつが「サロゲート」に分類されて誤って弾かれうる
+        var parseResult = FileNameParser.Parse("作業報告書_\U00020BB7野家_20261216.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("\U00020BB7野家", WorkDate, 0), parseResult);
+    }
+
+    [Fact]
     public void 拡張子が大文字でも読み取れる()
     {
         var parseResult = FileNameParser.Parse("作業報告書_A病院_20261216.DOCX");
@@ -175,7 +184,7 @@ public class FileNameParserTests
     [InlineData("作業報告書_A病院_20261216-99999999999.docx")] // int に収まらない
     [InlineData("作業報告書_A病院_20261216-+1.docx")]
     [InlineData("作業報告書_A病院_20261216-٣.docx")] // アラビア数字の 3
-    public void 連番が1以上で先頭が0でない整数でないと連番の形式違いになる(string fileName)
+    public void 連番がintに収まる1以上の整数で先頭が0でない形でないと連番の形式違いになる(string fileName)
     {
         var parseResult = FileNameParser.Parse(fileName);
 
@@ -205,7 +214,10 @@ public class FileNameParserTests
     [InlineData("作業報告書_A\u202E病院_20261216.docx")] // 表示方向を右から左に変える文字（書式文字）
     [InlineData("作業報告書_A\uFFFD病院_20261216.docx")] // 文字化け記号
     [InlineData("作業報告書_\u200B_20261216.docx")] // ゼロ幅スペースだけ（空とは判定されない）
-    public void 施設名に制御文字か書式文字か文字化け記号を含むと使えない文字の形式違いになる(string fileName)
+    [InlineData("作業報告書_A\U000E0001病院_20261216.docx")] // BMP の外の書式文字（タグ文字。char 2つで1文字）
+    [InlineData("作業報告書_A\u2028病院_20261216.docx")] // 行区切り
+    [InlineData("作業報告書_A\u2029病院_20261216.docx")] // 段落区切り
+    public void 施設名に制御文字か書式文字か行区切りか段落区切りか文字化け記号を含むと使えない文字の形式違いになる(string fileName)
     {
         var parseResult = FileNameParser.Parse(fileName);
 
