@@ -22,8 +22,8 @@ export default function App() {
 	const [facilities, setFacilities] = useState<string[]>([]);
 	const [isFacilitiesFailed, setIsFacilitiesFailed] = useState(false);
 
-	// 施設や並び順を変えても、施設名の一覧は読み直さない。
-	// 報告書を足したあとに新しい施設名を出すのは、一覧の自動更新（#7）で扱う
+	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直さない。
+	// 報告書を上げた・消したあと（#4・#6）と、一覧の自動更新のとき（#7）に取り直す処理は、それぞれの Issue で作る
 	useEffect(() => {
 		const controller = new AbortController();
 		fetchFacilities(controller.signal)

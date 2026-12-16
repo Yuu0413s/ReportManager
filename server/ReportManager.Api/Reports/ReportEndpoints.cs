@@ -73,7 +73,9 @@ public static class ReportEndpoints
 
     private static async Task<Ok<List<string>>> ListFacilities(AppDbContext db, CancellationToken cancellationToken)
     {
-        // プルダウンの並びが開くたびに変わらないよう、一覧（ListReports）と同じ施設名の順にする
+        // プルダウンの並びが開くたびに変わらないよう、一覧（ListReports）と同じ施設名の順にする。
+        // ユニーク制約のインデックスの都合で OrderBy が無くても施設名の順に並んで見えるが、
+        // SQLite は ORDER BY の無い順を約束していないので消さない（消してもテストでは気づけない）
         var facilityNames = await db.Reports
             .Select(report => report.FacilityName)
             .Distinct()
