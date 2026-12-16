@@ -24,6 +24,16 @@ public class FileNameParserTests
         Assert.Equal(new FileNameParseResult.Parsed("A病院", WorkDate, 2), parseResult);
     }
 
+    [Theory]
+    [InlineData("作業報告書_A病院_20261216-1.docx", 1)] // 受け付ける最小
+    [InlineData("作業報告書_A病院_20261216-2147483647.docx", 2147483647)] // int の最大値
+    public void 連番が1からintの最大値までなら読み取れる(string fileName, int expectedSequenceNumber)
+    {
+        var parseResult = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Parsed("A病院", WorkDate, expectedSequenceNumber), parseResult);
+    }
+
     [Fact]
     public void 施設名に下線を含むファイル名から下線ごと施設名を取り出す()
     {
@@ -93,6 +103,15 @@ public class FileNameParserTests
         var parseResult = FileNameParser.Parse("作業報告書_\U00020BB7野家_20261216.docx");
 
         Assert.Equal(new FileNameParseResult.Parsed("\U00020BB7野家", WorkDate, 0), parseResult);
+    }
+
+    [Fact]
+    public void 異体字セレクタ付きの漢字の施設名をそのまま読み取れる()
+    {
+        // 「葛」＋異体字セレクタ U+E0100 は、字形を正しく指定した施設名なので弾かない（空白に見える文字だけを弾くと決めた）
+        var parseResult = FileNameParser.Parse("作業報告書_\u845B\U000E0100城病院_20261216.docx");
+
+        Assert.Equal(new FileNameParseResult.Parsed("\u845B\U000E0100城病院", WorkDate, 0), parseResult);
     }
 
     [Fact]
@@ -182,6 +201,7 @@ public class FileNameParserTests
     [InlineData("作業報告書_A病院_20261216-.docx")] // 空
     [InlineData("作業報告書_A病院_20261216-1-2.docx")]
     [InlineData("作業報告書_A病院_20261216-99999999999.docx")] // int に収まらない
+    [InlineData("作業報告書_A病院_20261216-2147483648.docx")] // int の最大値＋1
     [InlineData("作業報告書_A病院_20261216-+1.docx")]
     [InlineData("作業報告書_A病院_20261216-٣.docx")] // アラビア数字の 3
     public void 連番がintに収まる1以上の整数で先頭が0でない形でないと連番の形式違いになる(string fileName)
@@ -218,6 +238,22 @@ public class FileNameParserTests
     [InlineData("作業報告書_A\u2028病院_20261216.docx")] // 行区切り
     [InlineData("作業報告書_A\u2029病院_20261216.docx")] // 段落区切り
     public void 施設名に制御文字か書式文字か行区切りか段落区切りか文字化け記号を含むと使えない文字の形式違いになる(string fileName)
+    {
+        var parseResult = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Invalid(FileNameError.InvalidFacilityNameCharacter), parseResult);
+    }
+
+    // 分類は文字や記号だが空白に見える文字。施設名がこれだけだと、見た目が空の施設が登録されてしまう
+    [Theory]
+    [InlineData("作業報告書_\u3164_20261216.docx")] // ハングルの埋め字（NFKC で U+1160 になる）
+    [InlineData("作業報告書_\uFFA0_20261216.docx")] // 半角のハングルの埋め字（NFKC で U+1160 になる）
+    [InlineData("作業報告書_\u115F_20261216.docx")] // ハングルの初声の埋め字
+    [InlineData("作業報告書_\u1160_20261216.docx")] // ハングルの中声の埋め字
+    [InlineData("作業報告書_\u2800_20261216.docx")] // 点字の空白
+    [InlineData("作業報告書_A\u3164病院_20261216.docx")] // 途中のハングルの埋め字
+    [InlineData("作業報告書_A\u034F病院_20261216.docx")] // 結合用の見えない記号（CGJ）
+    public void 施設名に空白に見える文字を含むと使えない文字の形式違いになる(string fileName)
     {
         var parseResult = FileNameParser.Parse(fileName);
 

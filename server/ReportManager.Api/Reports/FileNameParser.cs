@@ -29,6 +29,17 @@ public static class FileNameParser
     private const string Extension = ".docx";
     private const string DateFormat = "yyyyMMdd";
 
+    // 分類は文字（Lo）・結合文字（Mn）・記号（So）だが、空白に見える文字。施設名がこれだけだと見た目が空の施設が登録されるので弾く。
+    // ハングルの埋め字 U+3164・U+FFA0 は NFKC で U+1160 になるので、ここには入れていない。
+    // 異体字セレクタ（U+FE00〜 など）も見えないが入れない。「葛」＋U+E0100 のように字形を正しく指定した施設名まで弾いてしまうため
+    private static readonly Rune[] BlankLookingRunes =
+    [
+        new(0x115F), // ハングルの初声の埋め字
+        new(0x1160), // ハングルの中声の埋め字
+        new(0x2800), // 点字の空白
+        new(0x034F), // 結合用の見えない記号（CGJ）
+    ];
+
     // 形式違いは利用者が普通に起こすので例外にせず、理由を結果に入れて返す。
     // 理由が複数あっても、確かめる順（拡張子 → 先頭 → 日付の形 → 日付の存在 → 連番 → 施設名が空か → 施設名の文字）で最初に見つかった1つだけを返す。
     // 例外にするのは呼ぶ側の誤りだけ: null と、UTF-16 として壊れた文字列（相方のいないサロゲート。Normalize が ArgumentException を投げる）。
@@ -108,7 +119,8 @@ public static class FileNameParser
             or UnicodeCategory.Format
             or UnicodeCategory.LineSeparator
             or UnicodeCategory.ParagraphSeparator
-        || rune == Rune.ReplacementChar;
+        || rune == Rune.ReplacementChar
+        || BlankLookingRunes.Contains(rune);
 
     // 連番として正しくなければ null を返す
     private static int? ParseSequenceNumber(string sequenceText)
