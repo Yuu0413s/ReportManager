@@ -26,46 +26,49 @@ public static class FileNameParser
 {
     private const string Prefix = "作業報告書_";
     private const string Extension = ".docx";
+    private const string DateFormat = "yyyyMMdd";
 
     // 形式違いは利用者が普通に起こすので例外にせず、理由を結果に入れて返す。
-    // 理由が複数あっても、FileNameError の並び順で最初に見つかった1つだけを返す
+    // 理由が複数あっても、確かめる順（拡張子 → 先頭 → 日付の形 → 日付の存在 → 連番 → 施設名）で最初に見つかった1つだけを返す。
+    // 例外にするのは呼ぶ側の誤りだけ: null と、UTF-16 として壊れた文字列（相方のいないサロゲート。Normalize が ArgumentException を投げる）。
+    // 後者はアップロードで届くファイル名では U+FFFD に置き換わるので、利用者の入力からは起きない
     public static FileNameParseResult Parse(string fileName)
     {
         ArgumentNullException.ThrowIfNull(fileName);
 
         // 施設名だけでなく名前全体を NFKC で正規化してから読む。
         // 施設名だけだと、区切り・日付・拡張子が全角の名前（＿２０２６１２１６．ｄｏｃｘ）が先頭違い・拡張子違いになるため
-        var normalized = fileName.Normalize(NormalizationForm.FormKC);
+        var normalizedFileName = fileName.Normalize(NormalizationForm.FormKC);
 
-        if (!normalized.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
+        if (!normalizedFileName.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
         {
             return new FileNameParseResult.Invalid(FileNameError.InvalidExtension);
         }
-        var body = normalized[..^Extension.Length];
+        var nameWithoutExtension = normalizedFileName[..^Extension.Length];
 
-        if (!body.StartsWith(Prefix, StringComparison.Ordinal))
+        if (!nameWithoutExtension.StartsWith(Prefix, StringComparison.Ordinal))
         {
             return new FileNameParseResult.Invalid(FileNameError.InvalidPrefix);
         }
-        var contents = body[Prefix.Length..];
+        var facilityAndDateText = nameWithoutExtension[Prefix.Length..];
 
         // 最初の `_` ではなく最後の `_` で分ける。施設名に `_` が入る名前（A_B病院）も読めるようにするため。
         // `_` が無い名前（作業報告書_20261216.docx）は、施設名を書き忘れたものとして施設名を空にする
-        var lastUnderscoreIndex = contents.LastIndexOf('_');
-        var facilityPart = lastUnderscoreIndex < 0 ? "" : contents[..lastUnderscoreIndex];
-        var datePart = contents[(lastUnderscoreIndex + 1)..];
+        var lastUnderscoreIndex = facilityAndDateText.LastIndexOf('_');
+        var facilityText = lastUnderscoreIndex < 0 ? "" : facilityAndDateText[..lastUnderscoreIndex];
+        var dateAndSequenceText = facilityAndDateText[(lastUnderscoreIndex + 1)..];
 
         // 連番は最初の `-` から後ろ。最後の `-` で分けると `-1-2` が「日付が8桁でない」にずれるため
-        var hyphenIndex = datePart.IndexOf('-');
-        var dateText = hyphenIndex < 0 ? datePart : datePart[..hyphenIndex];
-        var sequenceText = hyphenIndex < 0 ? null : datePart[(hyphenIndex + 1)..];
+        var hyphenIndex = dateAndSequenceText.IndexOf('-');
+        var dateText = hyphenIndex < 0 ? dateAndSequenceText : dateAndSequenceText[..hyphenIndex];
+        var sequenceText = hyphenIndex < 0 ? null : dateAndSequenceText[(hyphenIndex + 1)..];
 
         // char.IsDigit ではなく IsAsciiDigit を使う。NFKC を通してもアラビア数字（٢٠٢٦…）は残り、IsDigit はそれも数字とみなすため
-        if (dateText.Length != 8 || !dateText.All(char.IsAsciiDigit))
+        if (dateText.Length != DateFormat.Length || !dateText.All(char.IsAsciiDigit))
         {
             return new FileNameParseResult.Invalid(FileNameError.InvalidDateFormat);
         }
-        if (!DateOnly.TryParseExact(dateText, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var workDate))
+        if (!DateOnly.TryParseExact(dateText, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var workDate))
         {
             return new FileNameParseResult.Invalid(FileNameError.NonexistentDate);
         }
@@ -82,7 +85,7 @@ public static class FileNameParser
         }
 
         // 施設名は「先頭」と「日付部分」の間として決まるので、両端を確かめ終えてから判定する
-        var facilityName = facilityPart.Trim();
+        var facilityName = facilityText.Trim();
         if (facilityName.Length == 0)
         {
             return new FileNameParseResult.Invalid(FileNameError.EmptyFacilityName);
@@ -100,8 +103,8 @@ public static class FileNameParser
             return null;
         }
 
-        // NumberStyles.None を明示する。既定の Integer だと `+1` や前後の空白を受け付けるため。
-        // ここまでで数字だけと分かっているので、残るのは int に収まるかどうかの判定
+        // 上の IsAsciiDigit と重なるが、NumberStyles.None も明示して二重に防ぐ（既定の Integer だと `+1` や前後の空白を受け付けるため）。
+        // どちらか一方を外しても `+1`・空白・ASCII 以外の数字が連番として通らないようにしている。ここで新たに弾くのは int に収まらない値
         return int.TryParse(sequenceText, NumberStyles.None, CultureInfo.InvariantCulture, out var sequenceNumber)
             ? sequenceNumber
             : null;
