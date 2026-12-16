@@ -186,11 +186,30 @@ public class FileNameParserTests
     [InlineData("報告書_A病院_20261332.doc", FileNameError.InvalidExtension)] // 拡張子・先頭・日付
     [InlineData("報告書__20261332.docx", FileNameError.InvalidPrefix)] // 先頭・日付・施設名
     [InlineData("作業報告書__20261332.docx", FileNameError.NonexistentDate)] // 日付・施設名
+    [InlineData("作業報告書_A\u200B病院_20261332.docx", FileNameError.NonexistentDate)] // 日付・施設名の文字
     public void 理由が複数あるときは先に確かめる理由を返す(string fileName, FileNameError expectedError)
     {
         var parseResult = FileNameParser.Parse(fileName);
 
         Assert.Equal(new FileNameParseResult.Invalid(expectedError), parseResult);
+    }
+
+    // 見えない文字や改行が入った施設名を別の施設として登録しないため、前後の空白を取ったあとに残っていれば形式違いにする
+    [Theory]
+    [InlineData("作業報告書_A\n病院_20261216.docx")] // 改行（制御文字）
+    [InlineData("作業報告書_A\0病院_20261216.docx")] // NUL（制御文字）
+    [InlineData("作業報告書_A\t病院_20261216.docx")] // 途中のタブ（制御文字。前後のタブは取り除かれる）
+    [InlineData("作業報告書_A\u200B病院_20261216.docx")] // ゼロ幅スペース（書式文字）
+    [InlineData("作業報告書_\u200BA病院_20261216.docx")] // 先頭のゼロ幅スペース（Trim では取れない）
+    [InlineData("作業報告書_\uFEFFA病院_20261216.docx")] // BOM（書式文字）
+    [InlineData("作業報告書_A\u202E病院_20261216.docx")] // 表示方向を右から左に変える文字（書式文字）
+    [InlineData("作業報告書_A\uFFFD病院_20261216.docx")] // 文字化け記号
+    [InlineData("作業報告書_\u200B_20261216.docx")] // ゼロ幅スペースだけ（空とは判定されない）
+    public void 施設名に制御文字か書式文字か文字化け記号を含むと使えない文字の形式違いになる(string fileName)
+    {
+        var parseResult = FileNameParser.Parse(fileName);
+
+        Assert.Equal(new FileNameParseResult.Invalid(FileNameError.InvalidFacilityNameCharacter), parseResult);
     }
 
     // ---- 呼ぶ側の誤り ----

@@ -11,6 +11,7 @@ public enum FileNameError
     NonexistentDate,
     InvalidSequenceNumber,
     EmptyFacilityName,
+    InvalidFacilityNameCharacter,
 }
 
 public abstract record FileNameParseResult
@@ -29,7 +30,7 @@ public static class FileNameParser
     private const string DateFormat = "yyyyMMdd";
 
     // 形式違いは利用者が普通に起こすので例外にせず、理由を結果に入れて返す。
-    // 理由が複数あっても、確かめる順（拡張子 → 先頭 → 日付の形 → 日付の存在 → 連番 → 施設名）で最初に見つかった1つだけを返す。
+    // 理由が複数あっても、確かめる順（拡張子 → 先頭 → 日付の形 → 日付の存在 → 連番 → 施設名が空か → 施設名の文字）で最初に見つかった1つだけを返す。
     // 例外にするのは呼ぶ側の誤りだけ: null と、UTF-16 として壊れた文字列（相方のいないサロゲート。Normalize が ArgumentException を投げる）。
     // 後者はアップロードで届くファイル名では U+FFFD に置き換わるので、利用者の入力からは起きない
     public static FileNameParseResult Parse(string fileName)
@@ -90,9 +91,19 @@ public static class FileNameParser
         {
             return new FileNameParseResult.Invalid(FileNameError.EmptyFacilityName);
         }
+        if (facilityName.EnumerateRunes().Any(IsForbiddenInFacilityName))
+        {
+            return new FileNameParseResult.Invalid(FileNameError.InvalidFacilityNameCharacter);
+        }
 
         return new FileNameParseResult.Parsed(facilityName, workDate, sequenceNumber);
     }
+
+    // 改行や見えない文字（ゼロ幅スペースなど）が入った「A病院」を、見た目が同じ別の施設として登録しないため。
+    // U+FFFD は文字コードの食い違いで化けた名前。char ではなく Rune で見るのは、BMP の外にある書式文字（U+E0001 など）も取りこぼさないため
+    private static bool IsForbiddenInFacilityName(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
+        || rune == Rune.ReplacementChar;
 
     // 連番として正しくなければ null を返す
     private static int? ParseSequenceNumber(string sequenceText)
