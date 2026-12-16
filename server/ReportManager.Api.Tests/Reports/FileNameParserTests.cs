@@ -244,7 +244,7 @@ public class FileNameParserTests
         Assert.Equal(new FileNameParseResult.Invalid(FileNameError.InvalidFacilityNameCharacter), parseResult);
     }
 
-    // 分類は文字や記号だが空白に見える文字。施設名がこれだけだと、見た目が空の施設が登録されてしまう
+    // 分類は文字・結合文字・記号だが空白に見える文字。施設名がこれだけだと、見た目が空の施設が登録されてしまう
     [Theory]
     [InlineData("作業報告書_\u3164_20261216.docx")] // ハングルの埋め字（NFKC で U+1160 になる）
     [InlineData("作業報告書_\uFFA0_20261216.docx")] // 半角のハングルの埋め字（NFKC で U+1160 になる）

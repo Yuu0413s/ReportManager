@@ -34,10 +34,10 @@ public static class FileNameParser
     // 異体字セレクタ（U+FE00〜 など）も見えないが入れない。「葛」＋U+E0100 のように字形を正しく指定した施設名まで弾いてしまうため
     private static readonly Rune[] BlankLookingRunes =
     [
+        new(0x034F), // 結合用の見えない記号（CGJ）
         new(0x115F), // ハングルの初声の埋め字
         new(0x1160), // ハングルの中声の埋め字
         new(0x2800), // 点字の空白
-        new(0x034F), // 結合用の見えない記号（CGJ）
     ];
 
     // 形式違いは利用者が普通に起こすので例外にせず、理由を結果に入れて返す。
