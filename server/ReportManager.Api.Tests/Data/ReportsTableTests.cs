@@ -160,7 +160,7 @@ public sealed class ReportsTableTests : IDisposable
         db.Reports.Add(report);
         await db.SaveChangesAsync();
 
-        Assert.Equal("NoBilling", await ReadSingleValueAsync("SELECT \"BillingInstruction\" FROM \"Reports\""));
+        Assert.Equal("NoBilling", await LoadSingleValueAsync("SELECT \"BillingInstruction\" FROM \"Reports\""));
     }
 
     [Fact]
@@ -169,10 +169,10 @@ public sealed class ReportsTableTests : IDisposable
         db.Reports.Add(BuildReport("A病院", WorkDate));
         await db.SaveChangesAsync();
 
-        Assert.Equal("2026-12-16", await ReadSingleValueAsync("SELECT \"WorkDate\" FROM \"Reports\""));
+        Assert.Equal("2026-12-16", await LoadSingleValueAsync("SELECT \"WorkDate\" FROM \"Reports\""));
     }
 
-    private async Task<object?> ReadSingleValueAsync(string sql)
+    private async Task<object?> LoadSingleValueAsync(string sql)
     {
         await using var command = factory.Connection.CreateCommand();
         command.CommandText = sql;

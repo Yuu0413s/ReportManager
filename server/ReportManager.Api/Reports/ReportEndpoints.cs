@@ -7,6 +7,9 @@ namespace ReportManager.Api.Reports;
 
 public static class ReportEndpoints
 {
+    private const string NewestFirst = "newest";
+    private const string OldestFirst = "oldest";
+
     public static IEndpointRouteBuilder MapReportEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/api/reports", ListReports);
@@ -25,17 +28,17 @@ public static class ReportEndpoints
         bool isOldestFirst;
         switch (sort)
         {
-            case null or "newest":
+            case null or NewestFirst:
                 isOldestFirst = false;
                 break;
-            case "oldest":
+            case OldestFirst:
                 isOldestFirst = true;
                 break;
             default:
                 return TypedResults.Problem(
                     statusCode: StatusCodes.Status400BadRequest,
                     title: "並び順の指定が正しくありません",
-                    detail: "sort には newest か oldest を指定してください");
+                    detail: $"sort には {NewestFirst} か {OldestFirst} を指定してください");
         }
 
         var query = db.Reports.AsQueryable();

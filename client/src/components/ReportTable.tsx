@@ -2,6 +2,9 @@ import type { BillingInstruction, ReportResponse } from "../api/reports.ts";
 
 const notePreviewLength = 20;
 
+// 備考や金額など、値が無いときに出す印
+const emptyValueLabel = "-";
+
 const amountFormat = new Intl.NumberFormat("ja-JP");
 
 const instructionLabels: Record<BillingInstruction, string> = {
@@ -64,7 +67,7 @@ function formatWorkDate(workDate: string, sequenceNumber: number): string {
 // slice は UTF-16 の単位で数え、絵文字などの途中で切れて文字化けするので、Array.from で文字に分けて数える
 function truncateNote(note: string | null): string {
 	if (note === null || note === "") {
-		return "-";
+		return emptyValueLabel;
 	}
 	const characters = Array.from(note);
 	if (characters.length <= notePreviewLength) {
@@ -74,7 +77,7 @@ function truncateNote(note: string | null): string {
 }
 
 function formatAmount(amount: number | null): string {
-	return amount === null ? "-" : amountFormat.format(amount);
+	return amount === null ? emptyValueLabel : amountFormat.format(amount);
 }
 
 function toInstructionLabel(
