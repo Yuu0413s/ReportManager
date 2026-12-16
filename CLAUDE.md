@@ -9,7 +9,7 @@
 - DB: SQLite（EF Core）
 - テスト: xUnit（バックエンドのみ）
 - Lint・フォーマッタ: Biome（画面）、dotnet format（C#）
-- 動かす場所: 社内の Windows サーバー（#8 で配置）
+- 動かす場所: 社内の Windows サーバー（#9 で配置）
 
 ## ディレクトリ構成
 ```
