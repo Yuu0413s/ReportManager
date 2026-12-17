@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -28,6 +29,7 @@ public static class ReportEndpoints
     // MaxUpdateAttempts と同じく、回数を別々に変えられるよう定数を分ける
     private const int MaxDownloadAttempts = 3;
     private const int MaxDeleteAttempts = 3;
+    private const int MaxRegisterAttempts = 3;
 
     private const string WordContentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -229,6 +231,30 @@ public static class ReportEndpoints
         }
         var parsed = (FileNameParseResult.Parsed)parseResult;
 
+        // 重複と判定してから、すでにある報告書の ID を読むまでの間に、もう1人がその報告書を消すと ID を読めない。
+        // そのときは同じ報告書がもう無いので、ファイルの保存から登録し直す（重複と判定したときに、保存したファイルは消している）
+        for (var attempt = 1; attempt <= MaxRegisterAttempts; attempt++)
+        {
+            var uploadResponse = await TryRegisterReportAsync(file, parsed, db, storage, timeProvider, cancellationToken);
+            if (uploadResponse is not null)
+            {
+                return uploadResponse;
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"「{file.FileName}」を {MaxRegisterAttempts} 回続けて登録できませんでした。同じ報告書の登録と削除に重なり続けています。");
+    }
+
+    // 重複と判定したのに、すでにある報告書がその間に消えていたときは null を返す
+    private static async Task<ReportUploadResponse?> TryRegisterReportAsync(
+        IFormFile file,
+        FileNameParseResult.Parsed parsed,
+        AppDbContext db,
+        ReportFileStorage storage,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
         // 行より先にファイルを保存する。行が先だと、ファイルの保存に失敗したとき「一覧には出るのにファイルが無い報告書」が残るため
         string storedFileName;
         await using (var fileContent = file.OpenReadStream())
@@ -269,9 +295,11 @@ public static class ReportEndpoints
                 .Where(existing => existing.FacilityName == parsed.FacilityName
                     && existing.WorkDate == parsed.WorkDate
                     && existing.SequenceNumber == parsed.SequenceNumber)
-                .Select(existing => existing.Id)
-                .SingleAsync(cancellationToken);
-            return new ReportUploadResponse(file.FileName, ReportUploadStatus.Duplicate, existingReportId, Error: null);
+                .Select(existing => (int?)existing.Id)
+                .SingleOrDefaultAsync(cancellationToken);
+            return existingReportId is null
+                ? null
+                : new ReportUploadResponse(file.FileName, ReportUploadStatus.Duplicate, existingReportId, Error: null);
         }
         catch
         {
@@ -404,7 +432,11 @@ public static class ReportEndpoints
         // 差し替えは「行の保存名を変える → 古いファイルを消す」の順に動くので、古い保存名を読んだ直後に差し替えが終わると古いファイルはもう無い。
         // すぐ FileNotFound にすると、ファイルはあるのに「置き換えてください」と案内してしまうので、行を読み直して新しい保存名で開き直す。
         // 行とファイルの読み出しをロックで囲む案は、SQLite とファイルをまたぐ仕組みが要り、2人で使う規模には重いので採らなかった
-        string? missingStoredFileName = null;
+        // 古い Windows では、差し替えで消されてまだ消し終わっていないファイル（削除保留。名前は残るが開けない）を開くと、
+        // 無いではなく権限が無い（UnauthorizedAccessException）と返るので、これも読み直す。
+        // Windows のどの版から、消したファイルの名前がすぐ消えるのが既定になったかは確かめていない（#9 で配置先の版を確かめる）
+        string? unopenedStoredFileName = null;
+        ExceptionDispatchInfo? accessDenied = null;
         for (var attempt = 1; attempt <= MaxDownloadAttempts; attempt++)
         {
             // AsNoTracking にするのは、やり直すたびに DB の今の値を読むため（ReplaceReportFile と同じ理由）
@@ -414,9 +446,13 @@ public static class ReportEndpoints
                 return BuildReportNotFoundProblem(id);
             }
 
-            // 読み直しても保存名が同じなら、差し替えと重なったのではなく本当に無い
-            if (report.StoredFileName == missingStoredFileName)
+            // 読み直しても保存名が同じなら、差し替えと重なったのではない
+            if (report.StoredFileName == unopenedStoredFileName)
             {
+                // 権限が無いのは、本当の権限の誤りなので 500 にする。404 の FileNotFound にすると、
+                // 「ファイルが見つからないので置き換えてください」と案内してしまうため
+                accessDenied?.Throw();
+
                 // 行があるのにファイルが無いのは、フォルダを手で触ったなどの異常なので、利用者が置き換えで直す前に原因を追えるよう残す。
                 // TryOpenRead の中で残さないのは、差し替えと重なっただけ（異常ではない）のときにも残ってしまうため
                 loggerFactory.CreateLogger(typeof(ReportEndpoints)).LogWarning(
@@ -426,10 +462,22 @@ public static class ReportEndpoints
                 return BuildReportFileNotFoundProblem(id);
             }
 
-            var fileStream = storage.TryOpenRead(report.StoredFileName);
+            FileStream? fileStream;
+            try
+            {
+                fileStream = storage.TryOpenRead(report.StoredFileName);
+            }
+            catch (UnauthorizedAccessException exception)
+            {
+                unopenedStoredFileName = report.StoredFileName;
+                // 読み直しても同じ保存名なら、元の例外をそのまま投げ直す（どこで失敗したかを残すため）
+                accessDenied = ExceptionDispatchInfo.Capture(exception);
+                continue;
+            }
             if (fileStream is null)
             {
-                missingStoredFileName = report.StoredFileName;
+                unopenedStoredFileName = report.StoredFileName;
+                accessDenied = null;
                 continue;
             }
 

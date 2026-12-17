@@ -30,6 +30,7 @@ const billingInstructions = Object.keys(
 export function ReportTable({
 	reports,
 	savingReportIds,
+	openingReportIds,
 	onReportChangesRequested,
 	onInvalidAmountEntered,
 	onReportFileOpenRequested,
@@ -37,6 +38,7 @@ export function ReportTable({
 }: {
 	reports: ReportResponse[];
 	savingReportIds: ReadonlySet<number>;
+	openingReportIds: ReadonlySet<number>;
 	onReportChangesRequested: (
 		report: ReportResponse,
 		changes: ReportUpdateRequest,
@@ -106,7 +108,7 @@ export function ReportTable({
 										type="button"
 										className="report-table__button"
 										aria-label={`${reportLabel} を開く`}
-										disabled={isSaving}
+										disabled={isSaving || openingReportIds.has(report.id)}
 										onClick={() =>
 											onReportFileOpenRequested(report, reportLabel)
 										}

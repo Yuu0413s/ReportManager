@@ -45,6 +45,13 @@ export default function App() {
 	);
 	// 一覧を読む effect は savingReportIds を依存に入れず（保存のたびに読み直さないため）、ここから今の値を読む
 	const savingReportIdsRef = useRef<ReadonlySet<number>>(savingReportIds);
+	// ファイルを取っている間、その行の「開く」を押せなくする。続けて押すと同じファイルを何本も並べて取り、
+	// 大きなファイル（上限 100MB）だとその本数分のメモリを使うため（取ったファイルは 40 秒残す。objectUrlRevokeDelayMilliseconds）
+	const [openingReportIds, setOpeningReportIds] = useState<ReadonlySet<number>>(
+		new Set(),
+	);
+	// 画面が描き直される前に続けて押されても、ここで見分ける（openReportFile）
+	const openingReportIdsRef = useRef<ReadonlySet<number>>(openingReportIds);
 	// 保存・開く・削除の失敗を出す。出す場所を1つにして、利用者がどこを見ればよいか迷わないようにする
 	const [operationErrorMessage, setOperationErrorMessage] = useState<
 		string | null
@@ -140,14 +147,23 @@ export default function App() {
 	}
 
 	function markSaving(reportId: number, isSaving: boolean) {
-		const nextIds = new Set(savingReportIdsRef.current);
-		if (isSaving) {
-			nextIds.add(reportId);
-		} else {
-			nextIds.delete(reportId);
-		}
+		const nextIds = withReportId(
+			savingReportIdsRef.current,
+			reportId,
+			isSaving,
+		);
 		savingReportIdsRef.current = nextIds;
 		setSavingReportIds(nextIds);
+	}
+
+	function markOpening(reportId: number, isOpening: boolean) {
+		const nextIds = withReportId(
+			openingReportIdsRef.current,
+			reportId,
+			isOpening,
+		);
+		openingReportIdsRef.current = nextIds;
+		setOpeningReportIds(nextIds);
 	}
 
 	// ID で探して置き換える。保存の途中に絞り込みを変えると、一覧は「読み込み中」や別の条件の一覧に変わっているので、
@@ -195,7 +211,11 @@ export default function App() {
 	}
 
 	async function openReportFile(report: ReportResponse, reportLabel: string) {
+		if (openingReportIdsRef.current.has(report.id)) {
+			return;
+		}
 		setOperationErrorMessage(null);
+		markOpening(report.id, true);
 		try {
 			const { blob, fileName } = await downloadReportFile(report.id);
 			saveBlobAsFile(blob, fileName ?? fallbackReportFileName);
@@ -209,6 +229,8 @@ export default function App() {
 				reloadWithoutReport(report.id);
 			}
 			setOperationErrorMessage(toOpenErrorMessage(error, reportLabel));
+		} finally {
+			markOpening(report.id, false);
 		}
 	}
 
@@ -287,6 +309,7 @@ export default function App() {
 				reportsState={reportsState}
 				isFacilitiesFailed={isFacilitiesFailed}
 				savingReportIds={savingReportIds}
+				openingReportIds={openingReportIds}
 				onReportChangesRequested={saveReportChanges}
 				onInvalidAmountEntered={showInvalidAmountError}
 				onReportFileOpenRequested={openReportFile}
@@ -300,6 +323,7 @@ function ReportsContent({
 	reportsState,
 	isFacilitiesFailed,
 	savingReportIds,
+	openingReportIds,
 	onReportChangesRequested,
 	onInvalidAmountEntered,
 	onReportFileOpenRequested,
@@ -308,6 +332,7 @@ function ReportsContent({
 	reportsState: ReportsState;
 	isFacilitiesFailed: boolean;
 	savingReportIds: ReadonlySet<number>;
+	openingReportIds: ReadonlySet<number>;
 	onReportChangesRequested: (
 		report: ReportResponse,
 		changes: ReportUpdateRequest,
@@ -335,6 +360,7 @@ function ReportsContent({
 		<ReportTable
 			reports={reportsState.reports}
 			savingReportIds={savingReportIds}
+			openingReportIds={openingReportIds}
 			onReportChangesRequested={onReportChangesRequested}
 			onInvalidAmountEntered={onInvalidAmountEntered}
 			onReportFileOpenRequested={onReportFileOpenRequested}
@@ -347,6 +373,22 @@ function ReportsContent({
 // 保存の前に DB を読んだ一覧が保存の応答より先に届いたとき、保存が終わるまでの間、行が一瞬古い値に戻って見えるのを防ぐため。
 // 逆に、保存の応答より後に届く場合は、保存が終わった時点で読み直しをやり直して防ぐ（saveReportChanges）。
 // 今の一覧にその行が無い（条件を変えた直後など）ときは、読み直した行を使う
+// 保存中（markSaving）と取得中（markOpening）の ID の集まりを、元の集まりを変えずに作り直す。
+// 元を書き換えると、React が前と同じ値とみなして描き直さないため
+function withReportId(
+	reportIds: ReadonlySet<number>,
+	reportId: number,
+	isIncluded: boolean,
+): ReadonlySet<number> {
+	const nextIds = new Set(reportIds);
+	if (isIncluded) {
+		nextIds.add(reportId);
+	} else {
+		nextIds.delete(reportId);
+	}
+	return nextIds;
+}
+
 function keepReportsBeingSaved(
 	fetchedReports: ReportResponse[],
 	current: ReportsState,

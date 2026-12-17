@@ -143,6 +143,41 @@ public sealed class ReportDownloadEndpointsTests : IDisposable
         Assert.Equal(3, rivalCommand.InterruptedCount);
     }
 
+    // ---- 開く権限が無いとき ----
+
+    // 古い Windows では、消し終わっていないファイル（ほかの人が開いたまま消したもの）を開くと、無いではなく権限が無いと返る。
+    // 差し替えの直後に古い保存名を開くと、この形で失敗することがある
+    [Fact]
+    public async Task 開く権限が無くその間にもう1人が差し替えていると読み直して差し替えたあとのファイルを返す()
+    {
+        var seeded = await SeedReportAsync(fileContent: null);
+        PlaceUnreadableStoredFile(seeded.StoredFileName);
+        var replacedStoredFileName = $"{Guid.NewGuid():N}.docx";
+        await PlaceStoredFileAsync(replacedStoredFileName, ContentOf("差し替えたあと"));
+        rivalCommand.Arm(
+            "SELECT",
+            $"""UPDATE "Reports" SET "StoredFileName" = '{replacedStoredFileName}' WHERE "Id" = {seeded.Id}""",
+            times: 1,
+            skipCount: 1);
+
+        var response = await client.GetAsync($"/api/reports/{seeded.Id}/file");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, rivalCommand.InterruptedCount);
+        Assert.Equal(ContentOf("差し替えたあと"), await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task 読み直しても同じ保存名のファイルを開く権限が無いと500になる()
+    {
+        var seeded = await SeedReportAsync(fileContent: null);
+        PlaceUnreadableStoredFile(seeded.StoredFileName);
+
+        var response = await client.GetAsync($"/api/reports/{seeded.Id}/file");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+    }
+
     // ---- 補助 ----
 
     private static byte[] ContentOf(string text) => Encoding.UTF8.GetBytes(text);
@@ -182,6 +217,17 @@ public sealed class ReportDownloadEndpointsTests : IDisposable
         db.Reports.Add(report);
         await db.SaveChangesAsync();
         return report;
+    }
+
+    // 保存名と同じ名前のフォルダを置く。フォルダをファイルとして開くと、Windows でも macOS・Linux でも UnauthorizedAccessException になる。
+    // ファイルの権限を外す方法は、root で動くと権限を無視して開けてしまうので使わない
+    private void PlaceUnreadableStoredFile(string storedFileName)
+    {
+        var path = Path.Combine(factory.ReportFilesDirectory, storedFileName);
+        Directory.CreateDirectory(path);
+        // 開けてしまうとテストが空振りで通るので、開けないことを先に確かめる
+        Assert.ThrowsAny<UnauthorizedAccessException>(
+            () => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete).Dispose());
     }
 
     private async Task PlaceStoredFileAsync(string storedFileName, byte[] content)

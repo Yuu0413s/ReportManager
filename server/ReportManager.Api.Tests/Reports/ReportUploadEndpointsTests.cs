@@ -314,6 +314,58 @@ public sealed class ReportUploadEndpointsTests : IDisposable
         Assert.Equal([report.StoredFileName], Directory.GetFiles(fileDatabaseFactory.ReportFilesDirectory).Select(Path.GetFileName));
     }
 
+    // 重複と判定してから、すでにある報告書の ID を読むまでの間に、もう1人がその報告書を消す場面。
+    // ID を読めずに例外にすると、後ろのファイルまで処理されずに送信全体が 500 になる
+    [Fact]
+    public async Task 重複と判定した直後にもう1人がその報告書を消すと登録し直して後ろのファイルも処理する()
+    {
+        var rivalCommand = new RivalCommandInterceptor();
+        using var rivalFactory = new TestWebApplicationFactory(interceptors: [rivalCommand]);
+        using var rivalClient = rivalFactory.CreateClient();
+        int existingReportId;
+        using (var scope = rivalFactory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var existingReport = new Report
+            {
+                FacilityName = "A病院",
+                WorkDate = Day16,
+                SequenceNumber = 0,
+                OriginalFileName = ValidFileName,
+                StoredFileName = $"{Guid.NewGuid():N}.docx",
+                CreatedAt = new DateTime(2026, 12, 1, 10, 0, 0),
+                UpdatedAt = new DateTime(2026, 12, 1, 10, 0, 0),
+            };
+            db.Reports.Add(existingReport);
+            await db.SaveChangesAsync();
+            existingReportId = existingReport.Id;
+        }
+        // 登録の INSERT は SELECT で始まらないので、割り込むのは重複と判定したあとの、ID を読む SELECT の直前
+        rivalCommand.Arm("SELECT", $"""DELETE FROM "Reports" WHERE "Id" = {existingReportId}""", times: 1);
+
+        using var content = BuildUploadContent(
+            (ValidFileName, ContentOf("A")),
+            ("作業報告書_B病院_20261216.docx", ContentOf("B")));
+        var response = await rivalClient.PostAsync("/api/reports", content);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, rivalCommand.InterruptedCount);
+        var uploadResponses = (await response.Content.ReadFromJsonAsync<List<ReportUploadResponse>>(JsonOptions))!;
+        Assert.Equal(
+            [ReportUploadStatus.Registered, ReportUploadStatus.Registered],
+            uploadResponses.Select(uploadResponse => uploadResponse.Status));
+        using (var scope = rivalFactory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var reports = await db.Reports.AsNoTracking().OrderBy(report => report.Id).ToListAsync();
+            Assert.Equal(["A病院", "B病院"], reports.Select(report => report.FacilityName));
+            Assert.DoesNotContain(reports, report => report.Id == existingReportId);
+            Assert.Equal(
+                ContentOf("A"),
+                await File.ReadAllBytesAsync(Path.Combine(rivalFactory.ReportFilesDirectory, reports[0].StoredFileName)));
+        }
+    }
+
     // ==== A4: PUT /api/reports/{id}/file ====
 
     [Fact]
