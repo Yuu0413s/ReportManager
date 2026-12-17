@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json;
 
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -21,11 +22,23 @@ public static class ReportEndpoints
 
     private const int MaxReplaceAttempts = 3;
 
+    // 差し替え（MaxReplaceAttempts）と別の定数にするのは、回数を別々に変えられるようにするため
+    private const int MaxUpdateAttempts = 3;
+
+    private const string InvalidUpdateRequestTitle = "送られた内容が正しくありません";
+
+    // 大きすぎるだけで中身が誤っているとは限らないので、400 の title とは分ける
+    private const string UpdateRequestTooLargeTitle = "送られた内容が大きすぎます";
+
+    // 指示の変更の本文の上限。いちばん大きい本文は、5000文字の絵文字の備考を JSON のエスケープ（\uXXXX）で送ったときの約 60,000 バイト。
+    // Kestrel の既定（30,000,000 バイト）に任せないのは、本文をすべてメモリに読むので、必要な量の 500 倍を受け付けてしまうため
+    private const int MaxUpdateRequestBytes = 64 * 1024;
+
     // フォームの読み取りの件数の上限（初期値 1024）はファイルの数にも効き、超えると 1 件も登録せずに 400 になる。
     // 既定に任せず値を明示し、画面（ReportUploadPanel.tsx の maxFilesPerUpload）と同じ値にして、送る前に画面で知らせる
     private const int MaxFilesPerUpload = 1024;
 
-    // ListReports と ReplaceReportFile で同じ形を返すため、1か所にまとめる。
+    // ListReports・ReplaceReportFile・UpdateReport で同じ形を返すため、1か所にまとめる。
     // Func ではなく Expression にするのは、EF Core が Select の中身を SQL に変換できるようにするため
     private static readonly Expression<Func<Report, ReportResponse>> ToResponse = report => new ReportResponse(
         report.Id,
@@ -44,6 +57,10 @@ public static class ReportEndpoints
         endpoints.MapGet("/api/facilities", ListFacilities);
         endpoints.MapPost("/api/reports", UploadReports).AcceptReportFiles(maxUploadBytes);
         endpoints.MapPut("/api/reports/{id:int}/file", ReplaceReportFile).AcceptReportFiles(maxUploadBytes);
+        // ファイルを受け取らないので、AcceptReportFiles（上限・antiforgery の設定）は付けない。
+        // PATCH はよそのサイトから送るとブラウザが必ず事前の確認をし、CORS を設定していないのでそこで止まるが、
+        // その設定に頼らず、アップロードと同じ Origin の確認でも断る（二重の守り）
+        endpoints.MapPatch("/api/reports/{id:int}", UpdateReport).AddEndpointFilter(RejectCrossOriginRequestAsync);
         return endpoints;
     }
 
@@ -60,14 +77,16 @@ public static class ReportEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(maxUploadBytes))
             .WithFormOptions(multipartBodyLengthLimit: maxUploadBytes, valueCountLimit: MaxFilesPerUpload);
 
-    // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録されうる。
-    // ファイルを送る形（multipart/form-data）はブラウザが事前の確認をせずに送るので、CORS では止まらない。
+    // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録・変更されうる。
+    // ファイルを送る形（multipart/form-data）の POST・PUT はブラウザが事前の確認をせずに送るので、CORS では止まらない。
+    // PATCH（指示の変更）は事前の確認で止まるが、CORS の設定に頼らないよう同じ確認を付けている（MapReportEndpoints）。
     // Sec-Fetch-Site で判定しないのは、ブラウザが HTTPS か localhost あての送信にしか付けず、社内の http の配置では
     // 外部のページからの送信にも付かないため（https://w3c.github.io/webappsec-fetch-metadata/ ）。
-    // Origin はブラウザが POST・PUT に http でも必ず付け、ページのスクリプトからは消せない。
+    // Origin はブラウザが POST・PUT・PATCH に http でも必ず付け、ページのスクリプトからは消せない。
     // "null"（外部のページが送り元を隠したとき）も断る。Origin が無い送信（curl など、ブラウザ以外）は通す。
     // scheme は比べず、ホストとポートだけを比べる。前に HTTPS を終える中継サーバーを置いたとき、自分の画面からの送信まで断らないため。
-    // フィルターは引数を読み取ったあとに動くので、断るときも本文は受け取り終わっている（一時ファイルは処理のあとで消える）。行とファイルは作らない
+    // ファイルを送るエンドポイントでは、フィルターは引数（ファイル）を読み取ったあとに動くので、断るときも本文は受け取り終わっている
+    // （一時ファイルは処理のあとで消える）。どのエンドポイントでも、断るときは行もファイルも作らず、変えない
     private static async ValueTask<object?> RejectCrossOriginRequestAsync(
         EndpointFilterInvocationContext context,
         EndpointFilterDelegate next)
@@ -355,6 +374,162 @@ public static class ReportEndpoints
         throw new InvalidOperationException(
             $"報告書 {id} のファイルを {MaxReplaceAttempts} 回続けて差し替えられませんでした。ほかの差し替えと重なり続けています。");
     }
+
+    // 指示・備考・金額・至急・請求済みのうち、送られた項目だけを変える。ファイルと元のファイル名は変えない
+    private static async Task<Results<Ok<ReportResponse>, ProblemHttpResult>> UpdateReport(
+        int id,
+        // 本文を引数の型で受けないのは、「送られていない」と「null」を見分け、読めない本文も ProblemDetails の 400 にするため（ReportUpdateRequestParser）
+        HttpRequest request,
+        AppDbContext db,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        // 上限を超えた本文は読み切らないので、行を読む前に断る（無い ID でも 413 になる）。
+        // 400 でなく 413 にするのは、アップロードの上限超え（RequestSizeLimitAttribute でサーバーが返す）と同じ
+        // 「大きすぎる」を、同じ状態コードで返すため
+        var body = await ReadBodyWithinLimitAsync(request, cancellationToken);
+        if (body is null)
+        {
+            return TypedResults.Problem(
+                statusCode: StatusCodes.Status413PayloadTooLarge,
+                title: UpdateRequestTooLargeTitle,
+                detail: $"本文は {MaxUpdateRequestBytes} バイトまでにしてください");
+        }
+        var parseResult = ParseUpdateRequest(request, body);
+
+        // 読んでから書くまでの間にもう1人が値を変えていたら、読み直して判定からやり直す。
+        // 先に読んだ値で判定したまま書くと、もう1人が指示を請求なしに変えた行へ、見積書なしで判定した金額を書き込み、
+        // 「請求なしなのに金額がある」行ができる（組み合わせの決まりは CHECK 制約では守っていない。docs/conventions/db.md）
+        for (var attempt = 1; attempt <= MaxUpdateAttempts; attempt++)
+        {
+            // AsNoTracking にするのは、やり直すたびに DB の今の値を読むため（ReplaceReportFile と同じ理由）
+            var report = await db.Reports.AsNoTracking().SingleOrDefaultAsync(target => target.Id == id, cancellationToken);
+            if (report is null)
+            {
+                return BuildReportNotFoundProblem(id);
+            }
+
+            // 本文の誤りはやり直しても変わらないが、ループの外に出さない。無い ID には本文の誤りより先に 404 を返すため（ReplaceReportFile と同じ順）
+            if (parseResult is ReportUpdateRequestParseResult.Invalid invalid)
+            {
+                return BuildInvalidUpdateRequestProblem(invalid.Detail);
+            }
+            var updateRequest = ((ReportUpdateRequestParseResult.Parsed)parseResult).Request;
+
+            var current = new ReportBillingFields(report.BillingInstruction, report.Note, report.Amount, report.IsUrgent, report.IsBilled);
+            var updateResult = ReportService.ApplyUpdate(current, updateRequest);
+            if (updateResult is ReportUpdateResult.Rejected rejected)
+            {
+                return BuildInvalidUpdateRequestProblem(DescribeUpdateError(rejected.Error));
+            }
+            var updatedFields = ((ReportUpdateResult.Updated)updateResult).Fields;
+
+            // 条件を指示だけでなく5項目すべてにするのは、5項目すべてを書き込むため。指示だけを条件にすると、
+            // もう1人が同時に変えた至急などを、こちらが読んだ古い値で上書きする。
+            // EF Core は null の値との == を IS NULL の SQL にするので、null の項目も「読んだときのまま」として比べられる。
+            // 同時実行トークン（IsConcurrencyToken）を使わないのは、モデルが変わってマイグレーションが要るため
+            var now = JapanTime.Now(timeProvider);
+            var updatedCount = await db.Reports
+                .Where(target => target.Id == id
+                    && target.BillingInstruction == report.BillingInstruction
+                    && target.Note == report.Note
+                    && target.Amount == report.Amount
+                    && target.IsUrgent == report.IsUrgent
+                    && target.IsBilled == report.IsBilled)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(target => target.BillingInstruction, updatedFields.BillingInstruction)
+                        .SetProperty(target => target.Note, updatedFields.Note)
+                        .SetProperty(target => target.Amount, updatedFields.Amount)
+                        .SetProperty(target => target.IsUrgent, updatedFields.IsUrgent)
+                        .SetProperty(target => target.IsBilled, updatedFields.IsBilled)
+                        // 値が変わらない送信でも更新日時は変える。「送った」ことを残す決まりにして、値を比べる処理を持たないため
+                        .SetProperty(target => target.UpdatedAt, now),
+                    cancellationToken);
+            if (updatedCount == 0)
+            {
+                continue;
+            }
+
+            // 画面は返った1件で行を置き換え、サーバーで消した備考・金額を反映する。
+            // updatedFields から作らず DB から読み直すのは ReplaceReportFile と同じ理由
+            var updatedReport = await db.Reports
+                .Where(target => target.Id == id)
+                .Select(ToResponse)
+                .SingleOrDefaultAsync(cancellationToken);
+            return updatedReport is null ? BuildReportNotFoundProblem(id) : TypedResults.Ok(updatedReport);
+        }
+
+        throw new InvalidOperationException(
+            $"報告書 {id} を {MaxUpdateAttempts} 回続けて変えられませんでした。ほかの変更と重なり続けています。");
+    }
+
+    // 上限を超えたら null。RequestSizeLimitAttribute を使わないのは、上限を守るのがサーバー（Kestrel・IIS・テストの TestServer）しだいで、
+    // TestServer では効かず、413 になることをテストで確かめられないため
+    private static async Task<byte[]?> ReadBodyWithinLimitAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (request.ContentLength > MaxUpdateRequestBytes)
+        {
+            return null;
+        }
+
+        // Content-Length が無い送信（chunked）もあるので、届いた量を数えながら読み、上限を1バイトでも超えたら読むのをやめる
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int readCount;
+        while ((readCount = await request.Body.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + readCount > MaxUpdateRequestBytes)
+            {
+                return null;
+            }
+            buffer.Write(chunk, 0, readCount);
+        }
+        return buffer.ToArray();
+    }
+
+    private static ReportUpdateRequestParseResult ParseUpdateRequest(HttpRequest request, byte[] body)
+    {
+        // JSON 以外の形（text/plain など）も断る。よそのサイトからの PATCH は事前の確認と Origin の確認で止まるが、
+        // その2つに頼らず、JSON として読む前提を入口で確かめておくため（二重の守り）。
+        // 415 にしないのは、api.md の「入力が間違っているとき 400」にそろえるため
+        if (!request.HasJsonContentType())
+        {
+            return new ReportUpdateRequestParseResult.Invalid("Content-Type を application/json にして送ってください");
+        }
+
+        try
+        {
+            // 同じ項目名が2回あると、どちらの値で判定したかがライブラリの決め方しだいになるので断る。既定値に任せず明示する
+            using var document = JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            return ReportUpdateRequestParser.Parse(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return new ReportUpdateRequestParseResult.Invalid("本文を JSON として読めません。同じ項目名を2回送っていないかも確かめてください");
+        }
+        catch (InvalidOperationException)
+        {
+            // "\ud800" のような対になっていないサロゲートは、JSON としては読めるが、項目名や値を文字列として取り出すときに例外になる。
+            // 項目ごとに捕まえず入口の1か所で捕まえるのは、項目を足したときの捕まえ忘れで 500 にしないため
+            return new ReportUpdateRequestParseResult.Invalid("項目名か値に、文字として読めない並び（対になっていないサロゲートなど）があります");
+        }
+    }
+
+    private static string DescribeUpdateError(ReportUpdateError error) => error switch
+    {
+        ReportUpdateError.NoteNotAllowed => "備考は、指示が見積書ありか見積書なしのときだけ入れられます",
+        ReportUpdateError.NoteTooLong => $"備考は {ReportService.MaxNoteLength} 文字までにしてください",
+        ReportUpdateError.NegativeAmount => "金額は 0 以上にしてください",
+        ReportUpdateError.AmountNotAllowed => "金額は、指示が見積書なしのときだけ入れられます",
+        _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+    };
+
+    private static ProblemHttpResult BuildInvalidUpdateRequestProblem(string detail) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: InvalidUpdateRequestTitle,
+            detail: detail);
 
     private static ProblemHttpResult BuildReportNotFoundProblem(int id) =>
         TypedResults.Problem(

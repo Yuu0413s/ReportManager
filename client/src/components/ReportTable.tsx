@@ -1,10 +1,20 @@
-import type { BillingInstruction, ReportResponse } from "../api/reports.ts";
+import { useState } from "react";
+import type {
+	BillingInstruction,
+	ReportResponse,
+	ReportUpdateRequest,
+	SaveOptions,
+} from "../api/reports.ts";
+import { AmountInput } from "./AmountInput.tsx";
+import { NoteEditDialog } from "./NoteEditDialog.tsx";
 
 const notePreviewLength = 20;
 
 const emptyValueLabel = "-";
 
-const amountFormat = new Intl.NumberFormat("ja-JP");
+// <select> の値は文字列しか持てないので、「未選択」は空文字で表し、送るときは null に直す。
+// 空文字のまま送ると、サーバーは定義に無い値として 400 にする
+const unselectedValue = "";
 
 const instructionLabels: Record<BillingInstruction, string> = {
 	NoBilling: "請求なし",
@@ -12,47 +22,213 @@ const instructionLabels: Record<BillingInstruction, string> = {
 	WithoutEstimate: "見積書なし",
 };
 
-export function ReportTable({ reports }: { reports: ReportResponse[] }) {
-	return (
-		<table className="report-table">
-			<thead>
-				<tr>
-					<th>施設名</th>
-					<th>作業日</th>
-					<th>指示</th>
-					<th>備考</th>
-					<th className="report-table__amount">金額</th>
-					<th>至急</th>
-					<th>請求済み</th>
-				</tr>
-			</thead>
-			<tbody>
-				{reports.map((report) => (
-					<tr key={report.id}>
-						<td>{report.facilityName}</td>
-						<td className="report-table__date">
-							{formatWorkDate(report.workDate, report.sequenceNumber)}
-						</td>
-						<td
-							className={
-								report.billingInstruction === null
-									? "report-table__unselected"
-									: undefined
-							}
-						>
-							{toInstructionLabel(report.billingInstruction)}
-						</td>
-						<td>{truncateNote(report.note)}</td>
-						<td className="report-table__amount">
-							{formatAmount(report.amount)}
-						</td>
-						<td>{report.isUrgent ? "至急" : ""}</td>
-						<td>{report.isBilled ? "請求済み" : ""}</td>
-					</tr>
-				))}
-			</tbody>
-		</table>
+const billingInstructions = Object.keys(
+	instructionLabels,
+) as BillingInstruction[];
+
+export function ReportTable({
+	reports,
+	savingReportIds,
+	onReportChangesRequested,
+	onInvalidAmountEntered,
+}: {
+	reports: ReportResponse[];
+	savingReportIds: ReadonlySet<number>;
+	onReportChangesRequested: (
+		report: ReportResponse,
+		changes: ReportUpdateRequest,
+		options: SaveOptions,
+	) => Promise<boolean>;
+	onInvalidAmountEntered: () => void;
+}) {
+	const [editingNoteReportId, setEditingNoteReportId] = useState<number | null>(
+		null,
 	);
+	const editingNoteReport = reports.find(
+		(report) => report.id === editingNoteReportId,
+	);
+
+	function requestOptimisticSave(
+		report: ReportResponse,
+		changes: ReportUpdateRequest,
+	) {
+		void onReportChangesRequested(report, changes, { isOptimistic: true });
+	}
+
+	return (
+		<>
+			<table className="report-table">
+				<thead>
+					<tr>
+						<th>施設名</th>
+						<th>作業日</th>
+						<th>指示</th>
+						<th>備考</th>
+						<th className="report-table__amount">金額</th>
+						<th>至急</th>
+						<th>請求済み</th>
+					</tr>
+				</thead>
+				<tbody>
+					{reports.map((report) => {
+						const isSaving = savingReportIds.has(report.id);
+						const reportLabel = toReportLabel(report);
+						return (
+							<tr
+								key={report.id}
+								className={
+									report.isUrgent ? "report-table__row--urgent" : undefined
+								}
+							>
+								<td>{report.facilityName}</td>
+								<td className="report-table__date">
+									{formatWorkDate(report.workDate, report.sequenceNumber)}
+								</td>
+								<td>
+									<select
+										className={
+											report.billingInstruction === null
+												? "report-table__select report-table__unselected"
+												: "report-table__select"
+										}
+										aria-label={`${reportLabel} の指示`}
+										value={report.billingInstruction ?? unselectedValue}
+										disabled={isSaving}
+										onChange={(event) =>
+											requestOptimisticSave(report, {
+												billingInstruction: toBillingInstruction(
+													event.target.value,
+												),
+											})
+										}
+									>
+										<option value={unselectedValue}>未選択</option>
+										{billingInstructions.map((billingInstruction) => (
+											<option
+												key={billingInstruction}
+												value={billingInstruction}
+											>
+												{instructionLabels[billingInstruction]}
+											</option>
+										))}
+									</select>
+								</td>
+								<td>
+									{canHaveNote(report.billingInstruction) ? (
+										<span className="report-table__note">
+											<span>{truncateNote(report.note)}</span>
+											<button
+												type="button"
+												className="report-table__edit-button"
+												aria-label={`${reportLabel} の備考を編集`}
+												disabled={isSaving}
+												onClick={() => setEditingNoteReportId(report.id)}
+											>
+												編集
+											</button>
+										</span>
+									) : (
+										emptyValueLabel
+									)}
+								</td>
+								<td className="report-table__amount">
+									{canHaveAmount(report.billingInstruction) ? (
+										<AmountInput
+											// 保存の成功・失敗で金額が変わったら作り直し、入力中の文字列を新しい金額に合わせる
+											key={report.amount ?? "none"}
+											amount={report.amount}
+											isDisabled={isSaving}
+											label={`${reportLabel} の金額`}
+											onAmountCommitted={(amount) =>
+												requestOptimisticSave(report, { amount })
+											}
+											onInvalidAmountEntered={onInvalidAmountEntered}
+										/>
+									) : (
+										emptyValueLabel
+									)}
+								</td>
+								<td>
+									<input
+										type="checkbox"
+										className="report-table__checkbox"
+										aria-label={`${reportLabel} を至急にする`}
+										checked={report.isUrgent}
+										disabled={isSaving}
+										onChange={(event) =>
+											requestOptimisticSave(report, {
+												isUrgent: event.target.checked,
+											})
+										}
+									/>
+								</td>
+								<td>
+									<input
+										type="checkbox"
+										className="report-table__checkbox"
+										aria-label={`${reportLabel} を請求済みにする`}
+										checked={report.isBilled}
+										disabled={isSaving}
+										onChange={(event) =>
+											requestOptimisticSave(report, {
+												isBilled: event.target.checked,
+											})
+										}
+									/>
+								</td>
+							</tr>
+						);
+					})}
+				</tbody>
+			</table>
+			{editingNoteReport !== undefined && (
+				<NoteEditDialog
+					key={editingNoteReport.id}
+					reportLabel={toReportLabel(editingNoteReport)}
+					initialNote={editingNoteReport.note}
+					// 備考は先に書き換えない。保存が成功してポップアップが閉じるまで、一覧には前の備考を出す
+					onSaveRequested={(note) =>
+						onReportChangesRequested(
+							editingNoteReport,
+							{ note },
+							{ isOptimistic: false },
+						)
+					}
+					// 今開いている行のときだけ閉じる。前のポップアップの遅れた知らせで、あとから開いた行のポップアップを閉じないため
+					onClosed={() =>
+						setEditingNoteReportId((currentId) =>
+							currentId === editingNoteReport.id ? null : currentId,
+						)
+					}
+				/>
+			)}
+		</>
+	);
+}
+
+// サーバーの ReportService の canHaveNote と同じ決まり
+function canHaveNote(billingInstruction: BillingInstruction | null): boolean {
+	return (
+		billingInstruction === "WithEstimate" ||
+		billingInstruction === "WithoutEstimate"
+	);
+}
+
+// サーバーの ReportService の canHaveAmount と同じ決まり
+function canHaveAmount(billingInstruction: BillingInstruction | null): boolean {
+	return billingInstruction === "WithoutEstimate";
+}
+
+function toBillingInstruction(value: string): BillingInstruction | null {
+	return (
+		billingInstructions.find(
+			(billingInstruction) => billingInstruction === value,
+		) ?? null
+	);
+}
+
+function toReportLabel(report: ReportResponse): string {
+	return `${report.facilityName} ${formatWorkDate(report.workDate, report.sequenceNumber)}`;
 }
 
 // Date に変換しないのは、new Date("2026-12-16") が UTC の0時として読まれ、
@@ -73,16 +249,4 @@ function truncateNote(note: string | null): string {
 		return note;
 	}
 	return `${characters.slice(0, notePreviewLength).join("")}…`;
-}
-
-function formatAmount(amount: number | null): string {
-	return amount === null ? emptyValueLabel : amountFormat.format(amount);
-}
-
-function toInstructionLabel(
-	billingInstruction: BillingInstruction | null,
-): string {
-	return billingInstruction === null
-		? "未選択"
-		: instructionLabels[billingInstruction];
 }

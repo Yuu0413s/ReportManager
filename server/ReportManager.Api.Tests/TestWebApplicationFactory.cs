@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,10 +18,20 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
     // usesFileDatabase が true のときは null（Program.cs のとおり、データのフォルダの中のファイルの SQLite を使う）
     private readonly SqliteConnection? connection;
 
+    private readonly IInterceptor[] interceptors;
+
     // usesFileDatabase は、同時に送るテストだけで true にする。
-    // メモリ上の SQLite は1本の接続を使い回すので、同時に届いた処理を本番と同じ形で確かめられないため
-    public TestWebApplicationFactory(bool usesFileDatabase = false)
+    // メモリ上の SQLite は1本の接続を使い回すので、同時に届いた処理を本番と同じ形で確かめられないため。
+    // interceptors は、もう1人の更新を決まった時点に割り込ませるテストで使う（並べて送るだけだと、割り込みが起きるかが運しだいになるため）
+    public TestWebApplicationFactory(bool usesFileDatabase = false, IInterceptor[]? interceptors = null)
     {
+        // ファイルの SQLite の設定は Program.cs のものをそのまま使うので、割り込みを差し込む場所が無い。黙って無視しないよう断る
+        if (usesFileDatabase && interceptors is { Length: > 0 })
+        {
+            throw new ArgumentException("ファイルの SQLite と割り込みは一緒に使えません。", nameof(interceptors));
+        }
+
+        this.interceptors = interceptors ?? [];
         DataDirectory = Path.Combine(Path.GetTempPath(), "ReportManager.Api.Tests", Guid.NewGuid().ToString("N"));
 
         if (!usesFileDatabase)
@@ -62,7 +73,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             // IDbContextOptionsConfiguration も消さないと、Program.cs の UseSqlite（ファイルの DB）の設定が残る
             services.RemoveAll<DbContextOptions<AppDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
-            services.AddDbContext<AppDbContext>(options => options.UseSqlite(connection));
+            services.AddDbContext<AppDbContext>(options => options.UseSqlite(connection).AddInterceptors(interceptors));
         });
     }
 
