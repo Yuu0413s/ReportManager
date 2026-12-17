@@ -191,7 +191,8 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
         await AssertUnchangedAsync(seeded);
     }
 
-    // 正しい本文の最大（絵文字5000個の備考をエスケープした約 60KB）より大きい本文は、Content-Length を見て読まずに断る
+    // 上限（64KB。正しい本文の最大＝絵文字5000個の備考をエスケープした約 60KB より少し大きい値）を超える本文は、
+    // Content-Length を見て読まずに断る
     [Fact]
     public async Task 上限を超える大きさの本文を送ると413をProblemDetailsで返し行は変わらない()
     {

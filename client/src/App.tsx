@@ -71,7 +71,8 @@ export default function App() {
 		isReportsLoadingRef.current = true;
 		fetchReports({ facility, sort, signal: controller.signal })
 			.then((reports) => {
-				// 応答が届いた直後に止めた場合も、止めた読み込みの一覧は使わない
+				// 読み終えたあとに abort() しても Promise は失敗にならないので、止めた読み込みの一覧はここで捨てる。
+				// 読み込み中の印は、止めたあとに始まった次の読み込みのものなので触らない
 				if (controller.signal.aborted) {
 					return;
 				}
@@ -86,7 +87,7 @@ export default function App() {
 				}));
 			})
 			.catch(() => {
-				// abort() で止めた読み込みは、条件が変わっただけなので失敗にしない。
+				// abort() で止めた読み込み（条件を変えた・読み直しをやり直した）は失敗にしない。
 				// 読み込み中の印も、止めたあとに始まった次の読み込みのものなので触らない
 				if (!controller.signal.aborted) {
 					isReportsLoadingRef.current = false;
