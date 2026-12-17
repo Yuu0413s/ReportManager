@@ -26,7 +26,8 @@ export default function App() {
 	const [reportsState, setReportsState] = useState<ReportsState>(loadingState);
 	const [facilities, setFacilities] = useState<string[]>([]);
 	const [isFacilitiesFailed, setIsFacilitiesFailed] = useState(false);
-	// 報告書を上げた・置き換えたときに 1 増やし、一覧と施設名の一覧を読み直させる
+	// 報告書を上げた・置き換えたとき、保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）に 1 増やし、
+	// 一覧と施設名の一覧を読み直させる
 	const [reloadKey, setReloadKey] = useState(0);
 	// 保存が終わるまで、その行の入力を押せなくする。続けて2つ変えたとき、前の保存の失敗で元に戻すと、あとの変更まで消えるため
 	const [savingReportIds, setSavingReportIds] = useState<ReadonlySet<number>>(
@@ -37,8 +38,11 @@ export default function App() {
 	const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
 	// 一覧の読み直しの応答がまだ届いていないか。保存が終わった時点で届いていなければ、読み直しをやり直す（saveReportChanges）
 	const isReportsLoadingRef = useRef(false);
+	// 今の一覧の読み直しを止める道具。保存のあと、effect の後片付けを待たずにその場で止めるために持っておく（saveReportChanges）
+	const reportsAbortControllerRef = useRef<AbortController | null>(null);
 
-	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直すのは報告書を上げた・置き換えたときだけ。
+	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直すのは報告書を上げた・置き換えたときと、
+	// 保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）だけ。
 	// 消したあと（#6）と、一覧の自動更新のとき（#7）に取り直す処理は、それぞれの Issue で作る
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は中で使わないが、変わったときに読み直すために入れている
 	useEffect(() => {
@@ -63,9 +67,14 @@ export default function App() {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は中で使わないが、変わったときに読み直すために入れている
 	useEffect(() => {
 		const controller = new AbortController();
+		reportsAbortControllerRef.current = controller;
 		isReportsLoadingRef.current = true;
 		fetchReports({ facility, sort, signal: controller.signal })
 			.then((reports) => {
+				// 応答が届いた直後に止めた場合も、止めた読み込みの一覧は使わない
+				if (controller.signal.aborted) {
+					return;
+				}
 				isReportsLoadingRef.current = false;
 				setReportsState((current) => ({
 					status: "loaded",
@@ -149,9 +158,12 @@ export default function App() {
 		try {
 			replaceReport(await updateReport(report.id, changes));
 			// まだ届いていない読み直しは、この保存の前に DB を読んだかもしれない。そのまま届くと、保存した行が古い値に戻るので、
-			// 読み直しをやり直す（前の読み直しは effect の後片付けで止まる）。
+			// 読み直しをやり直す（施設名の一覧もいっしょに取り直す）。
+			// 前の読み直しはその場で止める。effect の後片付けを待つと、下の finally で保存中の印が外れてから止まるまでの間に
+			// 前の応答が届き、保存した行が一瞬古い値に戻るため。
 			// 保存と読み直しに番号を振って新しいほうを残す案は、番号の出し入れが増えて読みにくいので採らなかった
 			if (isReportsLoadingRef.current) {
+				reportsAbortControllerRef.current?.abort();
 				reloadReportsAndFacilities();
 			}
 			return true;
@@ -233,7 +245,7 @@ function ReportsContent({
 	);
 }
 
-// 読み直した一覧のうち、保存中の行だけは今の一覧の行（先に書き換えた値）を残す。
+// 読み直した一覧のうち、保存中の行だけは今の一覧の行（プルダウンなどは先に書き換えた値、備考は保存前の値）を残す。
 // 保存の前に DB を読んだ一覧が保存の応答より先に届いたとき、保存が終わるまでの間、行が一瞬古い値に戻って見えるのを防ぐため。
 // 逆に、保存の応答より後に届く場合は、保存が終わった時点で読み直しをやり直して防ぐ（saveReportChanges）。
 // 今の一覧にその行が無い（条件を変えた直後など）ときは、読み直した行を使う

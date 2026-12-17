@@ -191,7 +191,7 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
         await AssertUnchangedAsync(seeded);
     }
 
-    // 5000文字の備考を JSON のエスケープ（\uXXXX）で送っても届く大きさより大きい本文は、読み切る前に断る
+    // 正しい本文の最大（絵文字5000個の備考をエスケープした約 60KB）より大きい本文は、Content-Length を見て読まずに断る
     [Fact]
     public async Task 上限を超える大きさの本文を送ると413をProblemDetailsで返し行は変わらない()
     {

@@ -381,7 +381,9 @@ public static class ReportEndpoints
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        // 上限を超えた本文は読み切らないので、行を読む前に断る（無い ID でも 413 になる）
+        // 上限を超えた本文は読み切らないので、行を読む前に断る（無い ID でも 413 になる）。
+        // 400 でなく 413 にするのは、アップロードの上限超え（RequestSizeLimitAttribute でサーバーが返す）と同じ
+        // 「大きすぎる」を、同じ状態コードで返すため
         var body = await ReadBodyWithinLimitAsync(request, cancellationToken);
         if (body is null)
         {
