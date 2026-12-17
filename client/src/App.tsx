@@ -34,7 +34,8 @@ export default function App() {
 	const [reportsState, setReportsState] = useState<ReportsState>(loadingState);
 	const [facilities, setFacilities] = useState<string[]>([]);
 	const [isFacilitiesFailed, setIsFacilitiesFailed] = useState(false);
-	// 報告書を上げた・置き換えた・消したとき（reloadWithoutReport）、保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）に 1 増やし、
+	// 報告書を上げた・置き換えたとき（ReportUploadPanel）、消したとき・開こうとしたら行が無かったとき（reloadWithoutReport）、
+	// 保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）に 1 増やし、
 	// 一覧と施設名の一覧を読み直させる
 	const [reloadKey, setReloadKey] = useState(0);
 	// 保存・削除が終わるまで、その行の入力を押せなくする。続けて2つ変えたとき、前の保存の失敗で元に戻すと、あとの変更まで消えるため。

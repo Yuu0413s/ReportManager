@@ -60,10 +60,11 @@ public sealed class ReportFileStorage
                 FileAccess.Read,
                 FileShare.Read | FileShare.Delete);
         }
-        // 権限が無いなど（UnauthorizedAccessException）は null にせず投げ直す（500）。null にすると、本当の権限の誤りまで
+        // 権限が無いなど（UnauthorizedAccessException）は捕まえずにそのまま投げる（500）。null にすると、本当の権限の誤りまで
         // 「ファイルが見つからないので置き換えてください」と案内してしまうため。
-        // そのため古い Windows では、差し替えで消されて「削除保留」（名前は残るが開けない）になったファイルを開くと、読み直さずに 500 になる。
-        // 起きるのは別のダウンロード中に差し替えが重なったときだけで、押し直せば直る。どの版からその場で消えるのが既定かは確かめていない（#9 で配置先の版を確かめる）
+        // そのため古い Windows では、差し替えで消されて「削除保留」（名前は残るが開けない）になったファイルを開くと、
+        // DownloadReportFile は保存名を読み直さずに 500 を返す。起きるのは別のダウンロード中に差し替えが重なったときだけで、押し直せば直る。
+        // Windows のどの版から、消したファイルの名前がすぐ消えるのが既定になったかは確かめていない（#9 で配置先の版を確かめる）
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             return null;

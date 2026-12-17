@@ -89,8 +89,6 @@ public sealed class ReportFileStorageTests : IDisposable
     [Fact]
     public async Task フォルダの部分を含む名前を削除しようとするとArgumentExceptionを投げフォルダの外のファイルは消えない()
     {
-        // 保存を1回呼んで、保存先のフォルダを作らせておく（フォルダが無いせいで消えなかった、とならないように）
-        await storage.SaveAsync(new MemoryStream([1]), CancellationToken.None);
         var outsideFilePath = Path.Combine(rootDirectory, "a.docx");
         await File.WriteAllBytesAsync(outsideFilePath, [9]);
 
