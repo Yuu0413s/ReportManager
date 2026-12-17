@@ -15,7 +15,9 @@ public static class ReportUpdateRequestParser
 
     private const string AllowedNames = $"{BillingInstructionName}・{NoteName}・{AmountName}・{IsUrgentName}・{IsBilledName}";
 
-    // 同じ項目名が2回あるかは、ここでは見ない。JsonDocument を読むときに AllowDuplicateProperties = false で断る（ReportEndpoints.ParseUpdateRequest）
+    // 同じ項目名が2回あるかは、ここでは見ない。JsonDocument を読むときに AllowDuplicateProperties = false で断る（ReportEndpoints.ParseUpdateRequest）。
+    // 対になっていないサロゲート（"\ud800" など）で property.Name や GetString() が投げる InvalidOperationException も、ここでは捕まえない。
+    // 項目を足したときの捕まえ忘れで 500 にしないため、ReportEndpoints.ParseUpdateRequest の1か所で捕まえる
     public static ReportUpdateRequestParseResult Parse(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object)
@@ -123,7 +125,6 @@ public static class ReportUpdateRequestParser
             return false;
         }
 
-        // "\ud800" のような対になっていないサロゲートの例外は、ここでは捕まえず ReportEndpoints.ParseUpdateRequest の1か所で捕まえる
         note = value.GetString();
         return true;
     }
