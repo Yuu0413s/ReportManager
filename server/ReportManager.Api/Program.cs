@@ -4,17 +4,27 @@ using Microsoft.EntityFrameworkCore;
 
 using ReportManager.Api.Data;
 using ReportManager.Api.Reports;
+using ReportManager.Api.Storage;
 
 var builder = WebApplication.CreateBuilder(args);
 
 var dataDirectory = ResolveDataDirectory(builder.Configuration, builder.Environment);
 Directory.CreateDirectory(dataDirectory);
 var databasePath = Path.Combine(dataDirectory, "ReportManager.db");
+var maxUploadBytes = ResolveMaxUploadBytes(builder.Configuration);
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite($"Data Source={databasePath}"));
 
 builder.Services.AddProblemDetails();
+
+// テストで「今」を決まった時刻に差し替えられるよう、DateTime.Now を直接使わずに TimeProvider から読む
+builder.Services.AddSingleton(TimeProvider.System);
+
+// Word ファイルは DB のファイルと分けて、データのフォルダの中の reports/ に置く
+builder.Services.AddSingleton(serviceProvider => new ReportFileStorage(
+    Path.Combine(dataDirectory, "reports"),
+    serviceProvider.GetRequiredService<ILogger<ReportFileStorage>>()));
 
 // 初期設定のままだと enum が数字で返り、画面が数字と意味の対応を持つことになるので、文字列で返す
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -33,7 +43,7 @@ using (var scope = app.Services.CreateScope())
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
-app.MapReportEndpoints();
+app.MapReportEndpoints(maxUploadBytes);
 
 app.Run();
 
@@ -49,4 +59,17 @@ static string ResolveDataDirectory(IConfiguration configuration, IWebHostEnviron
     }
 
     return Path.GetFullPath(configuredDirectory, environment.ContentRootPath);
+}
+
+// 1回に送れる大きさの上限（バイト）。報告書の大きさによって変えるので、コードに書かず設定から読む
+static long ResolveMaxUploadBytes(IConfiguration configuration)
+{
+    var maxUploadBytes = configuration.GetValue<long?>("Upload:MaxRequestBytes");
+    if (maxUploadBytes is null or <= 0)
+    {
+        throw new InvalidOperationException(
+            "Upload:MaxRequestBytes が設定されていないか、0 以下です。appsettings.json か環境変数で 1 以上のバイト数を指定してください。");
+    }
+
+    return maxUploadBytes.Value;
 }
