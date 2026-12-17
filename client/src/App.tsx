@@ -6,6 +6,7 @@ import {
 	type ReportResponse,
 	type ReportSortOrder,
 	type ReportUpdateRequest,
+	type SaveOptions,
 	updateReport,
 } from "./api/reports.ts";
 import { ReportFilters } from "./components/ReportFilters.tsx";
@@ -18,12 +19,6 @@ type ReportsState =
 	| { status: "loaded"; reports: ReportResponse[] };
 
 const loadingState: ReportsState = { status: "loading" };
-
-export type SaveOptions = {
-	// true: 送った値で先に行を書き換えてから保存する（プルダウン・チェックボックス・金額）。
-	// false: 返った1件が届くまで行を変えない（備考。ポップアップが閉じるまで一覧に出さない）
-	isOptimistic: boolean;
-};
 
 export default function App() {
 	const [facility, setFacility] = useState<string | null>(null);
@@ -40,6 +35,8 @@ export default function App() {
 	// 一覧を読む effect は savingReportIds を依存に入れず（保存のたびに読み直さないため）、ここから今の値を読む
 	const savingReportIdsRef = useRef<ReadonlySet<number>>(savingReportIds);
 	const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
+	// 一覧の読み直しの応答がまだ届いていないか。保存が終わった時点で届いていなければ、読み直しをやり直す（saveReportChanges）
+	const isReportsLoadingRef = useRef(false);
 
 	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直すのは報告書を上げた・置き換えたときだけ。
 	// 消したあと（#6）と、一覧の自動更新のとき（#7）に取り直す処理は、それぞれの Issue で作る
@@ -66,20 +63,24 @@ export default function App() {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は中で使わないが、変わったときに読み直すために入れている
 	useEffect(() => {
 		const controller = new AbortController();
+		isReportsLoadingRef.current = true;
 		fetchReports({ facility, sort, signal: controller.signal })
-			.then((reports) =>
+			.then((reports) => {
+				isReportsLoadingRef.current = false;
 				setReportsState((current) => ({
 					status: "loaded",
-					reports: keepSavingReports(
+					reports: keepReportsBeingSaved(
 						reports,
 						current,
 						savingReportIdsRef.current,
 					),
-				})),
-			)
+				}));
+			})
 			.catch(() => {
-				// abort() で止めた読み込みは、条件が変わっただけなので失敗にしない
+				// abort() で止めた読み込みは、条件が変わっただけなので失敗にしない。
+				// 読み込み中の印も、止めたあとに始まった次の読み込みのものなので触らない
 				if (!controller.signal.aborted) {
+					isReportsLoadingRef.current = false;
 					setReportsState({ status: "failed" });
 				}
 			});
@@ -147,6 +148,12 @@ export default function App() {
 		}
 		try {
 			replaceReport(await updateReport(report.id, changes));
+			// まだ届いていない読み直しは、この保存の前に DB を読んだかもしれない。そのまま届くと、保存した行が古い値に戻るので、
+			// 読み直しをやり直す（前の読み直しは effect の後片付けで止まる）。
+			// 保存と読み直しに番号を振って新しいほうを残す案は、番号の出し入れが増えて読みにくいので採らなかった
+			if (isReportsLoadingRef.current) {
+				reloadReportsAndFacilities();
+			}
 			return true;
 		} catch (error) {
 			replaceReport(report);
@@ -157,7 +164,7 @@ export default function App() {
 		}
 	}
 
-	function reportInvalidAmount() {
+	function showInvalidAmountError() {
 		setSaveErrorMessage("金額は0以上の整数で入れてください");
 	}
 
@@ -182,7 +189,7 @@ export default function App() {
 				isFacilitiesFailed={isFacilitiesFailed}
 				savingReportIds={savingReportIds}
 				onReportChangesRequested={saveReportChanges}
-				onInvalidAmountEntered={reportInvalidAmount}
+				onInvalidAmountEntered={showInvalidAmountError}
 			/>
 		</main>
 	);
@@ -226,11 +233,11 @@ function ReportsContent({
 	);
 }
 
-// 読み直した一覧のうち、保存中の行だけは今の一覧の行を残す。
-// アップロードのあとの読み直しは一覧を「読み込み中」に戻さずに全体を置き換えるので、保存の前に DB を読んだ GET の応答が
-// PATCH の応答よりあとに届くと、サーバーには新しい値があるのに、画面だけがエラーも無く元の値に戻るため。
+// 読み直した一覧のうち、保存中の行だけは今の一覧の行（先に書き換えた値）を残す。
+// 保存の前に DB を読んだ一覧が保存の応答より先に届いたとき、保存が終わるまでの間、行が一瞬古い値に戻って見えるのを防ぐため。
+// 逆に、保存の応答より後に届く場合は、保存が終わった時点で読み直しをやり直して防ぐ（saveReportChanges）。
 // 今の一覧にその行が無い（条件を変えた直後など）ときは、読み直した行を使う
-function keepSavingReports(
+function keepReportsBeingSaved(
 	fetchedReports: ReportResponse[],
 	current: ReportsState,
 	savingReportIds: ReadonlySet<number>,

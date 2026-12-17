@@ -60,14 +60,14 @@ public static class ReportUpdateRequestParser
                     hasAmount = true;
                     break;
                 case IsUrgentName:
-                    if (!TryReadFlag(property.Value, out var urgent))
+                    if (!TryReadBoolean(property.Value, out var urgent))
                     {
                         return new ReportUpdateRequestParseResult.Invalid($"{IsUrgentName} には true か false を指定してください");
                     }
                     isUrgent = urgent;
                     break;
                 case IsBilledName:
-                    if (!TryReadFlag(property.Value, out var billed))
+                    if (!TryReadBoolean(property.Value, out var billed))
                     {
                         return new ReportUpdateRequestParseResult.Invalid($"{IsBilledName} には true か false を指定してください");
                     }
@@ -152,9 +152,9 @@ public static class ReportUpdateRequestParser
     }
 
     // 至急・請求済みには「消す」が無いので、null も断る（bool の列に null は入れられない）
-    private static bool TryReadFlag(JsonElement value, out bool flag)
+    private static bool TryReadBoolean(JsonElement value, out bool booleanValue)
     {
-        flag = value.ValueKind == JsonValueKind.True;
+        booleanValue = value.ValueKind == JsonValueKind.True;
         return value.ValueKind is JsonValueKind.True or JsonValueKind.False;
     }
 }

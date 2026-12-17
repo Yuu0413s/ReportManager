@@ -17,13 +17,13 @@ export function AmountInput({
 	isDisabled,
 	label,
 	onAmountCommitted,
-	onInvalidAmount,
+	onInvalidAmountEntered,
 }: {
 	amount: number | null;
 	isDisabled: boolean;
 	label: string;
 	onAmountCommitted: (amount: number | null) => void;
-	onInvalidAmount: () => void;
+	onInvalidAmountEntered: () => void;
 }) {
 	const [amountText, setAmountText] = useState(() => toAmountText(amount));
 
@@ -31,7 +31,7 @@ export function AmountInput({
 		const parsedAmount = parseAmountText(amountText);
 		if (!parsedAmount.isValid) {
 			setAmountText(toAmountText(amount));
-			onInvalidAmount();
+			onInvalidAmountEntered();
 			return;
 		}
 		if (parsedAmount.amount === amount) {

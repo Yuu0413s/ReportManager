@@ -27,6 +27,10 @@ public static class ReportEndpoints
 
     private const string InvalidUpdateRequestTitle = "送られた内容が正しくありません";
 
+    // 指示の変更の本文の上限。いちばん大きい本文は、5000文字の絵文字の備考を JSON のエスケープ（\uXXXX）で送ったときの約 60,000 バイト。
+    // Kestrel の既定（30,000,000 バイト）に任せないのは、本文をすべてメモリに読むので、必要な量の 500 倍を受け付けてしまうため
+    private const int MaxUpdateRequestBytes = 64 * 1024;
+
     // フォームの読み取りの件数の上限（初期値 1024）はファイルの数にも効き、超えると 1 件も登録せずに 400 になる。
     // 既定に任せず値を明示し、画面（ReportUploadPanel.tsx の maxFilesPerUpload）と同じ値にして、送る前に画面で知らせる
     private const int MaxFilesPerUpload = 1024;
@@ -50,7 +54,9 @@ public static class ReportEndpoints
         endpoints.MapGet("/api/facilities", ListFacilities);
         endpoints.MapPost("/api/reports", UploadReports).AcceptReportFiles(maxUploadBytes);
         endpoints.MapPut("/api/reports/{id:int}/file", ReplaceReportFile).AcceptReportFiles(maxUploadBytes);
-        // ファイルを受け取らないので、AcceptReportFiles（上限・antiforgery の設定）は付けず、Origin の確認だけを付ける
+        // ファイルを受け取らないので、AcceptReportFiles（上限・antiforgery の設定）は付けない。
+        // PATCH はよそのサイトから送るとブラウザが必ず事前の確認をし、CORS を設定していないのでそこで止まるが、
+        // その設定に頼らず、アップロードと同じ Origin の確認でも断る（二重の守り）
         endpoints.MapPatch("/api/reports/{id:int}", UpdateReport).AddEndpointFilter(RejectCrossOriginRequestAsync);
         return endpoints;
     }
@@ -68,8 +74,9 @@ public static class ReportEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(maxUploadBytes))
             .WithFormOptions(multipartBodyLengthLimit: maxUploadBytes, valueCountLimit: MaxFilesPerUpload);
 
-    // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録されうる。
-    // ファイルを送る形（multipart/form-data）はブラウザが事前の確認をせずに送るので、CORS では止まらない。
+    // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録・変更されうる。
+    // ファイルを送る形（multipart/form-data）の POST・PUT はブラウザが事前の確認をせずに送るので、CORS では止まらない。
+    // PATCH（指示の変更）は事前の確認で止まるが、CORS の設定に頼らないよう同じ確認を付けている（MapReportEndpoints）。
     // Sec-Fetch-Site で判定しないのは、ブラウザが HTTPS か localhost あての送信にしか付けず、社内の http の配置では
     // 外部のページからの送信にも付かないため（https://w3c.github.io/webappsec-fetch-metadata/ ）。
     // Origin はブラウザが POST・PUT・PATCH に http でも必ず付け、ページのスクリプトからは消せない。
@@ -374,7 +381,16 @@ public static class ReportEndpoints
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        var parseResult = await ReadUpdateRequestAsync(request, cancellationToken);
+        // 上限を超えた本文は読み切らないので、行を読む前に断る（無い ID でも 413 になる）
+        var body = await ReadBodyWithinLimitAsync(request, cancellationToken);
+        if (body is null)
+        {
+            return TypedResults.Problem(
+                statusCode: StatusCodes.Status413PayloadTooLarge,
+                title: InvalidUpdateRequestTitle,
+                detail: $"本文は {MaxUpdateRequestBytes} バイトまでにしてください");
+        }
+        var parseResult = ParseUpdateRequest(request, body);
 
         // 読んでから書くまでの間にもう1人が値を変えていたら、読み直して判定からやり直す。
         // 先に読んだ値で判定したまま書くと、もう1人が指示を請求なしに変えた行へ、見積書なしで判定した金額を書き込み、
@@ -401,7 +417,7 @@ public static class ReportEndpoints
             {
                 return BuildInvalidUpdateRequestProblem(DescribeUpdateError(rejected.Error));
             }
-            var updated = ((ReportUpdateResult.Updated)updateResult).Fields;
+            var updatedFields = ((ReportUpdateResult.Updated)updateResult).Fields;
 
             // 条件を指示だけでなく5項目すべてにするのは、5項目すべてを書き込むため。指示だけを条件にすると、
             // もう1人が同時に変えた至急などを、こちらが読んだ古い値で上書きする。
@@ -417,11 +433,11 @@ public static class ReportEndpoints
                     && target.IsBilled == report.IsBilled)
                 .ExecuteUpdateAsync(
                     setters => setters
-                        .SetProperty(target => target.BillingInstruction, updated.BillingInstruction)
-                        .SetProperty(target => target.Note, updated.Note)
-                        .SetProperty(target => target.Amount, updated.Amount)
-                        .SetProperty(target => target.IsUrgent, updated.IsUrgent)
-                        .SetProperty(target => target.IsBilled, updated.IsBilled)
+                        .SetProperty(target => target.BillingInstruction, updatedFields.BillingInstruction)
+                        .SetProperty(target => target.Note, updatedFields.Note)
+                        .SetProperty(target => target.Amount, updatedFields.Amount)
+                        .SetProperty(target => target.IsUrgent, updatedFields.IsUrgent)
+                        .SetProperty(target => target.IsBilled, updatedFields.IsBilled)
                         // 値が変わらない送信でも更新日時は変える。「送った」ことを残す決まりにして、値を比べる処理を持たないため
                         .SetProperty(target => target.UpdatedAt, now),
                     cancellationToken);
@@ -431,7 +447,7 @@ public static class ReportEndpoints
             }
 
             // 画面は返った1件で行を置き換え、サーバーで消した備考・金額を反映する。
-            // updated から作らず DB から読み直すのは ReplaceReportFile と同じ理由
+            // updatedFields から作らず DB から読み直すのは ReplaceReportFile と同じ理由
             var updatedReport = await db.Reports
                 .Where(target => target.Id == id)
                 .Select(ToResponse)
@@ -443,11 +459,34 @@ public static class ReportEndpoints
             $"報告書 {id} を {MaxUpdateAttempts} 回続けて変えられませんでした。ほかの変更と重なり続けています。");
     }
 
-    private static async Task<ReportUpdateRequestParseResult> ReadUpdateRequestAsync(
-        HttpRequest request,
-        CancellationToken cancellationToken)
+    // 上限を超えたら null。RequestSizeLimitAttribute を使わないのは、上限を守るのがサーバー（Kestrel・IIS・テストの TestServer）しだいで、
+    // TestServer では効かず、413 になることをテストで確かめられないため
+    private static async Task<byte[]?> ReadBodyWithinLimitAsync(HttpRequest request, CancellationToken cancellationToken)
     {
-        // JSON 以外の形（text/plain など）は、ブラウザが事前の確認をせずに送れるので、Origin の確認に加えてここでも断る。
+        if (request.ContentLength > MaxUpdateRequestBytes)
+        {
+            return null;
+        }
+
+        // Content-Length が無い送信（chunked）もあるので、届いた量を数えながら読み、上限を1バイトでも超えたら読むのをやめる
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int readCount;
+        while ((readCount = await request.Body.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + readCount > MaxUpdateRequestBytes)
+            {
+                return null;
+            }
+            buffer.Write(chunk, 0, readCount);
+        }
+        return buffer.ToArray();
+    }
+
+    private static ReportUpdateRequestParseResult ParseUpdateRequest(HttpRequest request, byte[] body)
+    {
+        // JSON 以外の形（text/plain など）も断る。よそのサイトからの PATCH は事前の確認と Origin の確認で止まるが、
+        // その2つに頼らず、JSON として読む前提を入口で確かめておくため（二重の守り）。
         // 415 にしないのは、api.md の「入力が間違っているとき 400」にそろえるため
         if (!request.HasJsonContentType())
         {
@@ -457,10 +496,7 @@ public static class ReportEndpoints
         try
         {
             // 同じ項目名が2回あると、どちらの値で判定したかがライブラリの決め方しだいになるので断る。既定値に任せず明示する
-            using var document = await JsonDocument.ParseAsync(
-                request.Body,
-                new JsonDocumentOptions { AllowDuplicateProperties = false },
-                cancellationToken);
+            using var document = JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
             return ReportUpdateRequestParser.Parse(document.RootElement);
         }
         catch (JsonException)

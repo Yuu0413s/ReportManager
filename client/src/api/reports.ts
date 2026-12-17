@@ -129,6 +129,12 @@ export type ReportUpdateRequest = {
 	isBilled?: boolean;
 };
 
+export type SaveOptions = {
+	// true: 送った値で先に行を書き換えてから保存する（プルダウン・チェックボックス・金額）。
+	// false: 返った1件が届くまで行を変えない（備考。ポップアップが閉じるまで一覧に出さない）
+	isOptimistic: boolean;
+};
+
 // 返るのは変えたあとの1件。指示を変えたときにサーバーが消した備考・金額も反映されている。
 // サーバーに届かないときの fetch の例外（TypeError）は包まずにそのまま出す。呼ぶ側が状態コードの有無で文を分けるため
 export async function updateReport(

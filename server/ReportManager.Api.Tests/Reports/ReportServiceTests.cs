@@ -13,17 +13,17 @@ public class ReportServiceTests
     [Fact]
     public void 見積書なしで備考と金額がある行の指示を請求なしにすると備考と金額がnullになる()
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeInstruction(BillingInstruction.NoBilling));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildInstructionRequest(BillingInstruction.NoBilling));
 
-        Assert.Equal(Updated(BillingInstruction.NoBilling, note: null, amount: null), updateResult);
+        Assert.Equal(BuildUpdatedResult(BillingInstruction.NoBilling, note: null, amount: null), updateResult);
     }
 
     [Fact]
     public void 見積書なしで備考と金額がある行の指示を見積書ありにすると金額だけがnullになり備考は残る()
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeInstruction(BillingInstruction.WithEstimate));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildInstructionRequest(BillingInstruction.WithEstimate));
 
-        Assert.Equal(Updated(BillingInstruction.WithEstimate, note: "備考です", amount: null), updateResult);
+        Assert.Equal(BuildUpdatedResult(BillingInstruction.WithEstimate, note: "備考です", amount: null), updateResult);
     }
 
     [Fact]
@@ -31,23 +31,23 @@ public class ReportServiceTests
     {
         var current = new ReportBillingFields(BillingInstruction.WithEstimate, "備考です", Amount: null, IsUrgent: false, IsBilled: false);
 
-        var updateResult = ReportService.ApplyUpdate(current, ChangeInstruction(BillingInstruction.WithoutEstimate));
+        var updateResult = ReportService.ApplyUpdate(current, BuildInstructionRequest(BillingInstruction.WithoutEstimate));
 
-        Assert.Equal(Updated(BillingInstruction.WithoutEstimate, note: "備考です", amount: null), updateResult);
+        Assert.Equal(BuildUpdatedResult(BillingInstruction.WithoutEstimate, note: "備考です", amount: null), updateResult);
     }
 
     [Fact]
     public void 見積書なしで備考と金額がある行の指示を未選択にすると備考と金額がnullになる()
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeInstruction(null));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildInstructionRequest(null));
 
-        Assert.Equal(Updated(billingInstruction: null, note: null, amount: null), updateResult);
+        Assert.Equal(BuildUpdatedResult(billingInstruction: null, note: null, amount: null), updateResult);
     }
 
     [Fact]
     public void 見積書なしで備考と金額がある行に同じ見積書なしを送ると備考と金額は消えない()
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeInstruction(BillingInstruction.WithoutEstimate));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildInstructionRequest(BillingInstruction.WithoutEstimate));
 
         Assert.Equal(new ReportUpdateResult.Updated(WithoutEstimateRow), updateResult);
     }
@@ -57,9 +57,9 @@ public class ReportServiceTests
     [Fact]
     public void 見積書なしの行に金額を送るとその金額になる()
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeAmount(30000));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildAmountRequest(30000));
 
-        Assert.Equal(Updated(BillingInstruction.WithoutEstimate, note: "備考です", amount: 30000), updateResult);
+        Assert.Equal(BuildUpdatedResult(BillingInstruction.WithoutEstimate, note: "備考です", amount: 30000), updateResult);
     }
 
     [Theory]
@@ -70,7 +70,7 @@ public class ReportServiceTests
     {
         var current = new ReportBillingFields(billingInstruction, Note: null, Amount: null, IsUrgent: false, IsBilled: false);
 
-        var updateResult = ReportService.ApplyUpdate(current, ChangeAmount(100));
+        var updateResult = ReportService.ApplyUpdate(current, BuildAmountRequest(100));
 
         Assert.Equal(new ReportUpdateResult.Rejected(ReportUpdateError.AmountNotAllowed), updateResult);
     }
@@ -79,7 +79,7 @@ public class ReportServiceTests
     [Fact]
     public void 見積書なしの行に指示を見積書ありにする変更と金額を一緒に送るとAmountNotAllowedで断る()
     {
-        var request = Request(hasBillingInstruction: true, billingInstruction: BillingInstruction.WithEstimate, hasAmount: true, amount: 100);
+        var request = BuildRequest(hasBillingInstruction: true, billingInstruction: BillingInstruction.WithEstimate, hasAmount: true, amount: 100);
 
         var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, request);
 
@@ -90,17 +90,17 @@ public class ReportServiceTests
     public void 見積書ありの行に指示を見積書なしにする変更と金額を一緒に送ると指示と金額が入る()
     {
         var current = new ReportBillingFields(BillingInstruction.WithEstimate, "備考です", Amount: null, IsUrgent: false, IsBilled: false);
-        var request = Request(hasBillingInstruction: true, billingInstruction: BillingInstruction.WithoutEstimate, hasAmount: true, amount: 100);
+        var request = BuildRequest(hasBillingInstruction: true, billingInstruction: BillingInstruction.WithoutEstimate, hasAmount: true, amount: 100);
 
         var updateResult = ReportService.ApplyUpdate(current, request);
 
-        Assert.Equal(Updated(BillingInstruction.WithoutEstimate, note: "備考です", amount: 100), updateResult);
+        Assert.Equal(BuildUpdatedResult(BillingInstruction.WithoutEstimate, note: "備考です", amount: 100), updateResult);
     }
 
     [Fact]
     public void 見積書なしの行に負の金額を送るとNegativeAmountで断る()
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeAmount(-1));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildAmountRequest(-1));
 
         Assert.Equal(new ReportUpdateResult.Rejected(ReportUpdateError.NegativeAmount), updateResult);
     }
@@ -108,9 +108,9 @@ public class ReportServiceTests
     [Fact]
     public void 見積書なしの行に金額0を送ると0になる()
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeAmount(0));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildAmountRequest(0));
 
-        Assert.Equal(Updated(BillingInstruction.WithoutEstimate, note: "備考です", amount: 0), updateResult);
+        Assert.Equal(BuildUpdatedResult(BillingInstruction.WithoutEstimate, note: "備考です", amount: 0), updateResult);
     }
 
     // 消す操作はどの指示でも決まりを崩さないので断らない（Q-02）
@@ -123,7 +123,7 @@ public class ReportServiceTests
     {
         var current = new ReportBillingFields(billingInstruction, Note: null, Amount: null, IsUrgent: false, IsBilled: false);
 
-        var updateResult = ReportService.ApplyUpdate(current, ChangeAmount(null));
+        var updateResult = ReportService.ApplyUpdate(current, BuildAmountRequest(null));
 
         var updated = Assert.IsType<ReportUpdateResult.Updated>(updateResult);
         Assert.Null(updated.Fields.Amount);
@@ -138,7 +138,7 @@ public class ReportServiceTests
     {
         var current = new ReportBillingFields(billingInstruction, Note: null, Amount: null, IsUrgent: false, IsBilled: false);
 
-        var updateResult = ReportService.ApplyUpdate(current, ChangeNote("新しい備考"));
+        var updateResult = ReportService.ApplyUpdate(current, BuildNoteRequest("新しい備考"));
 
         var updated = Assert.IsType<ReportUpdateResult.Updated>(updateResult);
         Assert.Equal("新しい備考", updated.Fields.Note);
@@ -151,7 +151,7 @@ public class ReportServiceTests
     {
         var current = new ReportBillingFields(billingInstruction, Note: null, Amount: null, IsUrgent: false, IsBilled: false);
 
-        var updateResult = ReportService.ApplyUpdate(current, ChangeNote("新しい備考"));
+        var updateResult = ReportService.ApplyUpdate(current, BuildNoteRequest("新しい備考"));
 
         Assert.Equal(new ReportUpdateResult.Rejected(ReportUpdateError.NoteNotAllowed), updateResult);
     }
@@ -160,7 +160,7 @@ public class ReportServiceTests
     public void 見積書ありの行に指示を請求なしにする変更と備考を一緒に送るとNoteNotAllowedで断る()
     {
         var current = new ReportBillingFields(BillingInstruction.WithEstimate, "備考です", Amount: null, IsUrgent: false, IsBilled: false);
-        var request = Request(hasBillingInstruction: true, billingInstruction: BillingInstruction.NoBilling, hasNote: true, note: "新しい備考");
+        var request = BuildRequest(hasBillingInstruction: true, billingInstruction: BillingInstruction.NoBilling, hasNote: true, note: "新しい備考");
 
         var updateResult = ReportService.ApplyUpdate(current, request);
 
@@ -172,7 +172,7 @@ public class ReportServiceTests
     {
         var note = new string('あ', 5000);
 
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeNote(note));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildNoteRequest(note));
 
         var updated = Assert.IsType<ReportUpdateResult.Updated>(updateResult);
         Assert.Equal(note, updated.Fields.Note);
@@ -181,7 +181,7 @@ public class ReportServiceTests
     [Fact]
     public void 五千一文字の備考はNoteTooLongで断る()
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeNote(new string('あ', 5001)));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildNoteRequest(new string('あ', 5001)));
 
         Assert.Equal(new ReportUpdateResult.Rejected(ReportUpdateError.NoteTooLong), updateResult);
     }
@@ -193,7 +193,7 @@ public class ReportServiceTests
         var note = string.Concat(Enumerable.Repeat("😀", 5000));
         Assert.Equal(10000, note.Length);
 
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeNote(note));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildNoteRequest(note));
 
         var updated = Assert.IsType<ReportUpdateResult.Updated>(updateResult);
         Assert.Equal(note, updated.Fields.Note);
@@ -204,7 +204,7 @@ public class ReportServiceTests
     {
         var note = string.Concat(Enumerable.Repeat("😀", 5001));
 
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeNote(note));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildNoteRequest(note));
 
         Assert.Equal(new ReportUpdateResult.Rejected(ReportUpdateError.NoteTooLong), updateResult);
     }
@@ -216,7 +216,7 @@ public class ReportServiceTests
     [InlineData(" \r\n\t　")] // 全角の空白も含む
     public void 空文字や空白だけや改行だけの備考を送ると備考がnullになる(string note)
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeNote(note));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildNoteRequest(note));
 
         var updated = Assert.IsType<ReportUpdateResult.Updated>(updateResult);
         Assert.Null(updated.Fields.Note);
@@ -228,7 +228,7 @@ public class ReportServiceTests
     {
         var current = new ReportBillingFields(BillingInstruction.NoBilling, Note: null, Amount: null, IsUrgent: false, IsBilled: false);
 
-        var updateResult = ReportService.ApplyUpdate(current, ChangeNote("  "));
+        var updateResult = ReportService.ApplyUpdate(current, BuildNoteRequest("  "));
 
         Assert.Equal(new ReportUpdateResult.Updated(current), updateResult);
     }
@@ -236,7 +236,7 @@ public class ReportServiceTests
     [Fact]
     public void 前後に空白と改行のある備考を送るとそのまま入る()
     {
-        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, ChangeNote("  一行目\n二行目\n "));
+        var updateResult = ReportService.ApplyUpdate(WithoutEstimateRow, BuildNoteRequest("  一行目\n二行目\n "));
 
         var updated = Assert.IsType<ReportUpdateResult.Updated>(updateResult);
         Assert.Equal("  一行目\n二行目\n ", updated.Fields.Note);
@@ -253,7 +253,7 @@ public class ReportServiceTests
     {
         var current = new ReportBillingFields(billingInstruction, Note: null, Amount: null, IsUrgent: false, IsBilled: false);
 
-        var updateResult = ReportService.ApplyUpdate(current, Request(isUrgent: true, isBilled: true));
+        var updateResult = ReportService.ApplyUpdate(current, BuildRequest(isUrgent: true, isBilled: true));
 
         Assert.Equal(new ReportUpdateResult.Updated(current with { IsUrgent = true, IsBilled = true }), updateResult);
     }
@@ -263,7 +263,7 @@ public class ReportServiceTests
     {
         var current = WithoutEstimateRow with { IsUrgent = true, IsBilled = true };
 
-        var updateResult = ReportService.ApplyUpdate(current, ChangeInstruction(BillingInstruction.NoBilling));
+        var updateResult = ReportService.ApplyUpdate(current, BuildInstructionRequest(BillingInstruction.NoBilling));
 
         var updated = Assert.IsType<ReportUpdateResult.Updated>(updateResult);
         Assert.True(updated.Fields.IsUrgent);
@@ -275,7 +275,7 @@ public class ReportServiceTests
     {
         var current = WithoutEstimateRow with { IsBilled = true };
 
-        var updateResult = ReportService.ApplyUpdate(current, Request(isUrgent: true));
+        var updateResult = ReportService.ApplyUpdate(current, BuildRequest(isUrgent: true));
 
         Assert.Equal(new ReportUpdateResult.Updated(current with { IsUrgent = true }), updateResult);
     }
@@ -287,7 +287,7 @@ public class ReportServiceTests
     {
         var current = new ReportBillingFields(BillingInstruction.NoBilling, Note: null, Amount: null, IsUrgent: false, IsBilled: false);
 
-        var updateResult = ReportService.ApplyUpdate(current, ChangeNote(new string('あ', 5001)));
+        var updateResult = ReportService.ApplyUpdate(current, BuildNoteRequest(new string('あ', 5001)));
 
         Assert.Equal(new ReportUpdateResult.Rejected(ReportUpdateError.NoteNotAllowed), updateResult);
     }
@@ -297,14 +297,14 @@ public class ReportServiceTests
     {
         var current = new ReportBillingFields(BillingInstruction.WithEstimate, Note: null, Amount: null, IsUrgent: false, IsBilled: false);
 
-        var updateResult = ReportService.ApplyUpdate(current, ChangeAmount(-1));
+        var updateResult = ReportService.ApplyUpdate(current, BuildAmountRequest(-1));
 
         Assert.Equal(new ReportUpdateResult.Rejected(ReportUpdateError.NegativeAmount), updateResult);
     }
 
     // ---- 補助 ----
 
-    private static ReportUpdateRequest Request(
+    private static ReportUpdateRequest BuildRequest(
         bool hasBillingInstruction = false,
         BillingInstruction? billingInstruction = null,
         bool hasNote = false,
@@ -315,14 +315,14 @@ public class ReportServiceTests
         bool? isBilled = null) =>
         new(hasBillingInstruction, billingInstruction, hasNote, note, hasAmount, amount, isUrgent, isBilled);
 
-    private static ReportUpdateRequest ChangeInstruction(BillingInstruction? billingInstruction) =>
-        Request(hasBillingInstruction: true, billingInstruction: billingInstruction);
+    private static ReportUpdateRequest BuildInstructionRequest(BillingInstruction? billingInstruction) =>
+        BuildRequest(hasBillingInstruction: true, billingInstruction: billingInstruction);
 
-    private static ReportUpdateRequest ChangeNote(string? note) => Request(hasNote: true, note: note);
+    private static ReportUpdateRequest BuildNoteRequest(string? note) => BuildRequest(hasNote: true, note: note);
 
-    private static ReportUpdateRequest ChangeAmount(int? amount) => Request(hasAmount: true, amount: amount);
+    private static ReportUpdateRequest BuildAmountRequest(int? amount) => BuildRequest(hasAmount: true, amount: amount);
 
     // 至急・請求済みは false のまま（指示・備考・金額だけを確かめるテスト用）
-    private static ReportUpdateResult.Updated Updated(BillingInstruction? billingInstruction, string? note, int? amount) =>
+    private static ReportUpdateResult.Updated BuildUpdatedResult(BillingInstruction? billingInstruction, string? note, int? amount) =>
         new(new ReportBillingFields(billingInstruction, note, amount, IsUrgent: false, IsBilled: false));
 }

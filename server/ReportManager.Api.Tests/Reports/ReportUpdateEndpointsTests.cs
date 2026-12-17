@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -178,7 +179,7 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
         await AssertUnchangedAsync(seeded);
     }
 
-    // text/plain はブラウザが事前の確認をせずに送る形なので、Origin の確認に加えて Content-Type でも断る
+    // 事前の確認と Origin の確認に頼らず、JSON 以外の本文も Content-Type で断る（二重の守り）
     [Fact]
     public async Task ContentTypeがtext_plainの本文を送ると400を返し行は変わらない()
     {
@@ -188,6 +189,54 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
 
         AssertProblem(HttpStatusCode.BadRequest, response);
         await AssertUnchangedAsync(seeded);
+    }
+
+    // 5000文字の備考を JSON のエスケープ（\uXXXX）で送っても届く大きさより大きい本文は、読み切る前に断る
+    [Fact]
+    public async Task 上限を超える大きさの本文を送ると413をProblemDetailsで返し行は変わらない()
+    {
+        var seeded = await SeedReportAsync(BillingInstruction.WithEstimate, note: "備考です", amount: null);
+        var body = JsonSerializer.Serialize(new { note = new string('a', 70_000) });
+
+        var response = await PatchAsync(seeded.Id, body);
+
+        AssertProblem(HttpStatusCode.RequestEntityTooLarge, response);
+        await AssertUnchangedAsync(seeded);
+    }
+
+    // Content-Length の無い送信（chunked）は、届いた量を数えながら読む道筋を通る。
+    // HttpClient は本文の長さを数えて Content-Length を付けてしまうので、TestServer に要求を直接組み立てて送る
+    [Fact]
+    public async Task ContentLengthの無い上限を超える本文を送ると413を返し行は変わらない()
+    {
+        var seeded = await SeedReportAsync(BillingInstruction.WithEstimate, note: "備考です", amount: null);
+        var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { note = new string('a', 70_000) }));
+
+        var context = await factory.Server.SendAsync(httpContext =>
+        {
+            httpContext.Request.Method = HttpMethods.Patch;
+            httpContext.Request.Path = $"/api/reports/{seeded.Id}";
+            httpContext.Request.ContentType = "application/json";
+            httpContext.Request.Body = new MemoryStream(body);
+        });
+
+        Assert.Null(context.Request.ContentLength);
+        Assert.Equal(StatusCodes.Status413PayloadTooLarge, context.Response.StatusCode);
+        await AssertUnchangedAsync(seeded);
+    }
+
+    // 上限を小さくしすぎて、画面が送れる最大の備考まで断らないこと
+    [Fact]
+    public async Task 絵文字五千個の備考をエスケープした本文でも200で入る()
+    {
+        var seeded = await SeedReportAsync(BillingInstruction.WithEstimate, note: null, amount: null);
+        var note = string.Concat(Enumerable.Repeat("😀", 5000));
+        var body = $$"""{"note": "{{string.Concat(note.Select(character => $"\\u{(int)character:x4}"))}}"}""";
+
+        var response = await PatchAsync(seeded.Id, body);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(note, (await LoadReportAsync(seeded.Id)).Note);
     }
 
     [Fact]

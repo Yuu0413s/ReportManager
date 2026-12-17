@@ -197,10 +197,10 @@ tr.report-table__row--urgent td:first-child {
 	outline-offset: var(--focus-ring-offset);
 }
 
-/* 保存中の行は押せない。押せない理由がその行だけだと分かるよう、ブラウザの disabled の見た目に任せ、矢印だけ変える */
+/* 保存中の行は押せない。押せない理由がその行だけだと分かるよう、ブラウザの disabled の見た目に任せ、矢印だけ変える。
+   「編集」ボタンは色を自分で付けているので、ここでなく下の「押せないボタン」で見た目を決める */
 .report-table__select:disabled,
 .report-table__amount-input:disabled,
-.report-table__edit-button:disabled,
 .report-table__checkbox:disabled {
 	cursor: not-allowed;
 }
@@ -285,10 +285,10 @@ tr.report-table__row--urgent td:first-child {
 	overflow-wrap: anywhere;
 }
 
-/* ---- 置き換えの確認 ---- */
+/* ---- 置き換えの確認・備考の編集（枠・幕・ボタンは共通） ---- */
 
-.replace-dialog {
-	width: var(--dialog-width);
+.replace-dialog,
+.note-dialog {
 	max-width: calc(100% - var(--space-32));
 	padding: var(--space-24);
 	border: var(--border-width) solid var(--color-line);
@@ -297,7 +297,12 @@ tr.report-table__row--urgent td:first-child {
 	color: var(--color-text);
 }
 
-.replace-dialog::backdrop {
+.replace-dialog {
+	width: var(--dialog-width);
+}
+
+.replace-dialog::backdrop,
+.note-dialog::backdrop {
 	background: var(--color-backdrop);
 }
 
@@ -313,7 +318,8 @@ tr.report-table__row--urgent td:first-child {
 	font-size: var(--font-size-table);
 }
 
-.replace-dialog__buttons {
+.replace-dialog__buttons,
+.note-dialog__buttons {
 	display: flex;
 	justify-content: flex-end;
 	gap: var(--space-8);
@@ -347,19 +353,8 @@ tr.report-table__row--urgent td:first-child {
 
 /* ---- 備考の編集 ---- */
 
-/* 枠・幕・ボタンは置き換えの確認と同じにする */
 .note-dialog {
 	width: var(--note-dialog-width);
-	max-width: calc(100% - var(--space-32));
-	padding: var(--space-24);
-	border: var(--border-width) solid var(--color-line);
-	border-radius: var(--radius);
-	background: var(--color-background);
-	color: var(--color-text);
-}
-
-.note-dialog::backdrop {
-	background: var(--color-backdrop);
 }
 
 .note-dialog__heading {
@@ -409,14 +404,7 @@ tr.report-table__row--urgent td:first-child {
 	font-size: var(--font-size-table);
 }
 
-.note-dialog__buttons {
-	display: flex;
-	justify-content: flex-end;
-	gap: var(--space-8);
-	margin-top: var(--space-24);
-}
-
-/* 色を自分で付けたボタンはブラウザの disabled の見た目が出ないので、決めごとの薄い面と薄い文字で押せないことを示す */
+/* 押せないボタン。色を自分で付けたボタンはブラウザの disabled の見た目が出ないので、決めごとの薄い面と薄い文字で押せないことを示す */
 .note-dialog__button:disabled,
 .report-table__edit-button:disabled {
 	border-color: var(--color-line);

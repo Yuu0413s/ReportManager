@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { SaveOptions } from "../App.tsx";
 import type {
 	BillingInstruction,
 	ReportResponse,
 	ReportUpdateRequest,
+	SaveOptions,
 } from "../api/reports.ts";
 import { AmountInput } from "./AmountInput.tsx";
 import { NoteEditDialog } from "./NoteEditDialog.tsx";
@@ -132,7 +132,7 @@ export function ReportTable({
 									)}
 								</td>
 								<td className="report-table__amount">
-									{report.billingInstruction === "WithoutEstimate" ? (
+									{canHaveAmount(report.billingInstruction) ? (
 										<AmountInput
 											// 保存の成功・失敗で金額が変わったら作り直し、入力中の文字列を新しい金額に合わせる
 											key={report.amount ?? "none"}
@@ -142,7 +142,7 @@ export function ReportTable({
 											onAmountCommitted={(amount) =>
 												requestOptimisticSave(report, { amount })
 											}
-											onInvalidAmount={onInvalidAmountEntered}
+											onInvalidAmountEntered={onInvalidAmountEntered}
 										/>
 									) : (
 										emptyValueLabel
@@ -201,11 +201,17 @@ export function ReportTable({
 	);
 }
 
+// サーバーの ReportService の canHaveNote と同じ決まり
 function canHaveNote(billingInstruction: BillingInstruction | null): boolean {
 	return (
 		billingInstruction === "WithEstimate" ||
 		billingInstruction === "WithoutEstimate"
 	);
+}
+
+// サーバーの ReportService の canHaveAmount と同じ決まり
+function canHaveAmount(billingInstruction: BillingInstruction | null): boolean {
+	return billingInstruction === "WithoutEstimate";
 }
 
 function toBillingInstruction(value: string): BillingInstruction | null {
