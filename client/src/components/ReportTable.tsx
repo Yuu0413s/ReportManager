@@ -6,6 +6,7 @@ import type {
 	SaveOptions,
 } from "../api/reports.ts";
 import { AmountInput } from "./AmountInput.tsx";
+import { DeleteConfirmDialog } from "./DeleteConfirmDialog.tsx";
 import { NoteEditDialog } from "./NoteEditDialog.tsx";
 
 const notePreviewLength = 20;
@@ -31,6 +32,8 @@ export function ReportTable({
 	savingReportIds,
 	onReportChangesRequested,
 	onInvalidAmountEntered,
+	onReportFileOpenRequested,
+	onReportDeleteRequested,
 }: {
 	reports: ReportResponse[];
 	savingReportIds: ReadonlySet<number>;
@@ -40,12 +43,24 @@ export function ReportTable({
 		options: SaveOptions,
 	) => Promise<boolean>;
 	onInvalidAmountEntered: () => void;
+	// reportLabel は失敗の文に出す名前。表と同じ書き方にするため、ここで作って渡す
+	onReportFileOpenRequested: (
+		report: ReportResponse,
+		reportLabel: string,
+	) => void;
+	onReportDeleteRequested: (report: ReportResponse) => void;
 }) {
 	const [editingNoteReportId, setEditingNoteReportId] = useState<number | null>(
 		null,
 	);
 	const editingNoteReport = reports.find(
 		(report) => report.id === editingNoteReportId,
+	);
+	const [deletingConfirmReportId, setDeletingConfirmReportId] = useState<
+		number | null
+	>(null);
+	const deletingConfirmReport = reports.find(
+		(report) => report.id === deletingConfirmReportId,
 	);
 
 	function requestOptimisticSave(
@@ -62,11 +77,13 @@ export function ReportTable({
 					<tr>
 						<th>施設名</th>
 						<th>作業日</th>
+						<th>報告書</th>
 						<th>指示</th>
 						<th>備考</th>
 						<th className="report-table__amount">金額</th>
 						<th>至急</th>
 						<th>請求済み</th>
+						<th>削除</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -83,6 +100,19 @@ export function ReportTable({
 								<td>{report.facilityName}</td>
 								<td className="report-table__date">
 									{formatWorkDate(report.workDate, report.sequenceNumber)}
+								</td>
+								<td>
+									<button
+										type="button"
+										className="report-table__button"
+										aria-label={`${reportLabel} を開く`}
+										disabled={isSaving}
+										onClick={() =>
+											onReportFileOpenRequested(report, reportLabel)
+										}
+									>
+										開く
+									</button>
 								</td>
 								<td>
 									<select
@@ -119,7 +149,7 @@ export function ReportTable({
 											<span>{truncateNote(report.note)}</span>
 											<button
 												type="button"
-												className="report-table__edit-button"
+												className="report-table__button"
 												aria-label={`${reportLabel} の備考を編集`}
 												disabled={isSaving}
 												onClick={() => setEditingNoteReportId(report.id)}
@@ -176,6 +206,17 @@ export function ReportTable({
 										}
 									/>
 								</td>
+								<td>
+									<button
+										type="button"
+										className="report-table__button"
+										aria-label={`${reportLabel} を削除`}
+										disabled={isSaving}
+										onClick={() => setDeletingConfirmReportId(report.id)}
+									>
+										削除
+									</button>
+								</td>
 							</tr>
 						);
 					})}
@@ -200,6 +241,22 @@ export function ReportTable({
 							currentId === editingNoteReport.id ? null : currentId,
 						)
 					}
+				/>
+			)}
+			{deletingConfirmReport !== undefined && (
+				<DeleteConfirmDialog
+					key={deletingConfirmReport.id}
+					reportLabel={toReportLabel(deletingConfirmReport)}
+					onAnswered={(shouldDelete) => {
+						// 今開いている行のときだけ閉じる（備考のポップアップと同じ考え方）。
+						// 送っている間ポップアップを開いたままにしないのは、結果が一覧（行が消える）とエラーの表示で分かるため
+						setDeletingConfirmReportId((currentId) =>
+							currentId === deletingConfirmReport.id ? null : currentId,
+						);
+						if (shouldDelete) {
+							onReportDeleteRequested(deletingConfirmReport);
+						}
+					}}
 				/>
 			)}
 		</>

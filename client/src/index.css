@@ -172,8 +172,9 @@ tr.report-table__row--urgent td:first-child {
 	gap: var(--space-8);
 }
 
-/* 一覧の中で目立ちすぎないよう、主なボタン（藍色の塗り）にはしない */
-.report-table__edit-button {
+/* 「開く」「編集」「削除」。毎行に並び、一覧の中で目立ちすぎないよう、主なボタン（藍色の塗り）にはしない。
+   削除も赤にしない（赤は至急の意味に取っておく）。誤って消すのは確認のポップアップで防ぐ */
+.report-table__button {
 	padding: var(--space-4) var(--space-8);
 	border: var(--border-width) solid var(--color-line);
 	border-radius: var(--radius);
@@ -191,22 +192,22 @@ tr.report-table__row--urgent td:first-child {
 
 .report-table__select:focus-visible,
 .report-table__amount-input:focus-visible,
-.report-table__edit-button:focus-visible,
+.report-table__button:focus-visible,
 .report-table__checkbox:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-accent);
 	outline-offset: var(--focus-ring-offset);
 }
 
 /* 保存中の行は押せない。押せない理由がその行だけだと分かるよう、ブラウザの disabled の見た目に任せ、矢印だけ変える。
-   「編集」ボタンは色を自分で付けているので、ここでなく下の「押せないボタン」で見た目を決める */
+   「開く」「編集」「削除」ボタンは色を自分で付けているので、ここでなく下の「押せないボタン」で見た目を決める */
 .report-table__select:disabled,
 .report-table__amount-input:disabled,
 .report-table__checkbox:disabled {
 	cursor: not-allowed;
 }
 
-/* 赤は至急の意味に取っておくので、エラーは普通の文字で出す（アップロードの失敗と同じ） */
-.report-save-error {
+/* 保存・開く・削除の失敗。赤は至急の意味に取っておくので、エラーは普通の文字で出す（アップロードの失敗と同じ） */
+.report-operation-error {
 	margin: 0 0 var(--space-12);
 	font-size: var(--font-size-table);
 }
@@ -285,9 +286,10 @@ tr.report-table__row--urgent td:first-child {
 	overflow-wrap: anywhere;
 }
 
-/* ---- 置き換えの確認・備考の編集（枠・幕・ボタンは共通） ---- */
+/* ---- 置き換えの確認・削除の確認・備考の編集（枠・幕・ボタンは共通） ---- */
 
 .replace-dialog,
+.delete-dialog,
 .note-dialog {
 	max-width: calc(100% - var(--space-32));
 	padding: var(--space-24);
@@ -297,28 +299,33 @@ tr.report-table__row--urgent td:first-child {
 	color: var(--color-text);
 }
 
-.replace-dialog {
+.replace-dialog,
+.delete-dialog {
 	width: var(--dialog-width);
 }
 
 .replace-dialog::backdrop,
+.delete-dialog::backdrop,
 .note-dialog::backdrop {
 	background: var(--color-backdrop);
 }
 
-.replace-dialog__message {
+.replace-dialog__message,
+.delete-dialog__message {
 	margin: 0;
 	font-size: var(--font-size-body);
 	overflow-wrap: anywhere;
 }
 
-.replace-dialog__note {
+.replace-dialog__note,
+.delete-dialog__note {
 	margin: var(--space-8) 0 0;
 	color: var(--color-text-sub);
 	font-size: var(--font-size-table);
 }
 
 .replace-dialog__buttons,
+.delete-dialog__buttons,
 .note-dialog__buttons {
 	display: flex;
 	justify-content: flex-end;
@@ -327,6 +334,7 @@ tr.report-table__row--urgent td:first-child {
 }
 
 .replace-dialog__button,
+.delete-dialog__button,
 .note-dialog__button {
 	padding: var(--space-8) var(--space-16);
 	border: var(--border-width) solid var(--color-line);
@@ -339,6 +347,7 @@ tr.report-table__row--urgent td:first-child {
 }
 
 .replace-dialog__button--primary,
+.delete-dialog__button--primary,
 .note-dialog__button--primary {
 	border-color: var(--color-accent);
 	background: var(--color-accent);
@@ -346,6 +355,7 @@ tr.report-table__row--urgent td:first-child {
 }
 
 .replace-dialog__button:focus-visible,
+.delete-dialog__button:focus-visible,
 .note-dialog__button:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-accent);
 	outline-offset: var(--focus-ring-offset);
@@ -406,7 +416,7 @@ tr.report-table__row--urgent td:first-child {
 
 /* 押せないボタン。色を自分で付けたボタンはブラウザの disabled の見た目が出ないので、決めごとの薄い面と薄い文字で押せないことを示す */
 .note-dialog__button:disabled,
-.report-table__edit-button:disabled {
+.report-table__button:disabled {
 	border-color: var(--color-line);
 	background: var(--color-surface);
 	color: var(--color-text-sub);
