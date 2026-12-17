@@ -72,16 +72,24 @@ export type ReportUploadResponse = {
 };
 
 // 状態コードを持たせるのは、画面が状態コードを見て利用者に出す文を選び（413 は大きすぎる）、文の中にも出すため。
+// errorCode は ProblemDetails の error（同じ状態コードの中で理由を見分けるもの）。本文を読んだ関数だけが入れ、ほかは null。
+// 値の候補を union の型にしないのは、本文を JSON として読んだだけの文字列で、型を付けても実行時に保証されないため。
 // 利用者に出す文は画面が作るので、ここでは作らない
 export class ApiResponseError extends Error {
 	readonly status: number;
+	readonly errorCode: string | null;
 
-	constructor(status: number) {
+	constructor(status: number, errorCode: string | null = null) {
 		super(`API の応答が失敗でした（${status}）`);
 		this.name = "ApiResponseError";
 		this.status = status;
+		this.errorCode = errorCode;
 	}
 }
+
+// サーバーの ReportEndpoints.FileNotFoundErrorCode と同じ値。行はあるのに Word ファイルが無いときの 404 に入る。
+// 行が無いときの "ReportNotFound" は定数にしない。画面は 404 で FileNotFound でなければ行が無いとみなすため
+export const fileNotFoundErrorCode = "FileNotFound";
 
 // Content-Type を自分で付けないのは、multipart の境界の文字列をブラウザに付けさせるため
 export async function uploadReports(
@@ -150,4 +158,79 @@ export async function updateReport(
 		throw new ApiResponseError(response.status);
 	}
 	return response.json();
+}
+
+// fileName は応答の Content-Disposition から取った元のファイル名。取れなければ null（呼ぶ側で名前を決める）。
+// <a href download> のリンクにしないのは、失敗したときも画面にとどまり、理由に合わせた文を出すため。
+// リンクだと、404 のときの動きがブラウザごとに違い、画面を離れて JSON が出ることもある
+export async function downloadReportFile(
+	reportId: number,
+): Promise<{ blob: Blob; fileName: string | null }> {
+	const response = await fetch(`/api/reports/${reportId}/file`);
+	if (!response.ok) {
+		throw new ApiResponseError(
+			response.status,
+			await readProblemErrorCode(response),
+		);
+	}
+	return {
+		blob: await response.blob(),
+		fileName: extractFileName(response.headers.get("Content-Disposition")),
+	};
+}
+
+// 成功は 204（本文なし）
+export async function deleteReport(reportId: number): Promise<void> {
+	const response = await fetch(`/api/reports/${reportId}`, {
+		method: "DELETE",
+	});
+	if (!response.ok) {
+		throw new ApiResponseError(response.status);
+	}
+}
+
+// 本文が JSON でない（中継サーバーが返した HTML など）ときや、error が文字列でないときは null
+async function readProblemErrorCode(
+	response: Response,
+): Promise<string | null> {
+	try {
+		const problem: unknown = await response.json();
+		if (
+			typeof problem === "object" &&
+			problem !== null &&
+			"error" in problem &&
+			typeof problem.error === "string"
+		) {
+			return problem.error;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+// サーバーは日本語の名前を filename*=UTF-8''<パーセントで表した名前> で送るので、そちらを先に読む。
+// filename=（ASCII の名前）は、日本語の部分が置き換えられているので、filename* が無いときだけ使う
+function extractFileName(contentDisposition: string | null): string | null {
+	if (contentDisposition === null) {
+		return null;
+	}
+
+	const encodedFileName = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(
+		contentDisposition,
+	)?.[1];
+	if (encodedFileName !== undefined) {
+		try {
+			return decodeURIComponent(encodedFileName.trim());
+		} catch {
+			// %E3 だけのような、UTF-8 として読めない並びのとき
+			return null;
+		}
+	}
+
+	const plainFileName = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(
+		contentDisposition,
+	);
+	const fileName = (plainFileName?.[1] ?? plainFileName?.[2])?.trim();
+	return fileName === undefined || fileName === "" ? null : fileName;
 }

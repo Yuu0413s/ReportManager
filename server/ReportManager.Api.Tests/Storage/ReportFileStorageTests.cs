@@ -89,14 +89,45 @@ public sealed class ReportFileStorageTests : IDisposable
     [Fact]
     public async Task フォルダの部分を含む名前を削除しようとするとArgumentExceptionを投げフォルダの外のファイルは消えない()
     {
-        // 保存を1回呼んで、保存先のフォルダを作らせておく（フォルダが無いせいで消えなかった、とならないように）
-        await storage.SaveAsync(new MemoryStream([1]), CancellationToken.None);
         var outsideFilePath = Path.Combine(rootDirectory, "a.docx");
         await File.WriteAllBytesAsync(outsideFilePath, [9]);
 
         Assert.Throws<ArgumentException>(() => storage.TryDelete("../a.docx"));
 
         Assert.True(File.Exists(outsideFilePath));
+    }
+
+    // ---- 読み出し ----
+
+    [Fact]
+    public async Task 保存したファイルを開くと保存した中身を読める()
+    {
+        byte[] content = [1, 2, 3, 4];
+        var storedFileName = await storage.SaveAsync(new MemoryStream(content), CancellationToken.None);
+
+        using var fileStream = storage.TryOpenRead(storedFileName);
+
+        Assert.NotNull(fileStream);
+        using var readContent = new MemoryStream();
+        await fileStream.CopyToAsync(readContent);
+        Assert.Equal(content, readContent.ToArray());
+    }
+
+    [Fact]
+    public void 無いファイルを開こうとするとnullを返す()
+    {
+        var fileStream = storage.TryOpenRead("0123456789abcdef0123456789abcdef.docx");
+
+        Assert.Null(fileStream);
+    }
+
+    [Fact]
+    public async Task フォルダの部分を含む名前を開こうとするとArgumentExceptionを投げる()
+    {
+        // フォルダの外に実際のファイルを置いておく（ファイルが無いせいで開けなかった、とならないように）
+        await File.WriteAllBytesAsync(Path.Combine(rootDirectory, "a.docx"), [9]);
+
+        Assert.Throws<ArgumentException>(() => storage.TryOpenRead("../a.docx"));
     }
 
     // 1回目の読み出しでは少しだけ中身を返し、2回目で失敗する。ファイルに一部を書いたあとで失敗する場面を作るため

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
 	ApiResponseError,
+	deleteReport,
+	downloadReportFile,
 	fetchFacilities,
 	fetchReports,
+	fileNotFoundErrorCode,
 	type ReportResponse,
 	type ReportSortOrder,
 	type ReportUpdateRequest,
@@ -20,30 +23,47 @@ type ReportsState =
 
 const loadingState: ReportsState = { status: "loading" };
 
+// 応答の Content-Disposition からファイル名が取れなかったときの名前
+const fallbackReportFileName = "作業報告書.docx";
+
+const objectUrlRevokeDelayMilliseconds = 40_000;
+
 export default function App() {
 	const [facility, setFacility] = useState<string | null>(null);
 	const [sort, setSort] = useState<ReportSortOrder>("newest");
 	const [reportsState, setReportsState] = useState<ReportsState>(loadingState);
 	const [facilities, setFacilities] = useState<string[]>([]);
 	const [isFacilitiesFailed, setIsFacilitiesFailed] = useState(false);
-	// 報告書を上げた・置き換えたとき、保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）に 1 増やし、
+	// 報告書を上げた・置き換えたとき（ReportUploadPanel）、消したとき・開こうとしたら行が無かったとき（reloadWithoutReport）、
+	// 保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）に 1 増やし、
 	// 一覧と施設名の一覧を読み直させる
 	const [reloadKey, setReloadKey] = useState(0);
-	// 保存が終わるまで、その行の入力を押せなくする。続けて2つ変えたとき、前の保存の失敗で元に戻すと、あとの変更まで消えるため
+	// 保存・削除が終わるまで、その行の入力を押せなくする。続けて2つ変えたとき、前の保存の失敗で元に戻すと、あとの変更まで消えるため。
+	// 削除の送信中は、消している行への保存（PATCH）が 404 になるため（deleteReportAndReload）
 	const [savingReportIds, setSavingReportIds] = useState<ReadonlySet<number>>(
 		new Set(),
 	);
 	// 一覧を読む effect は savingReportIds を依存に入れず（保存のたびに読み直さないため）、ここから今の値を読む
 	const savingReportIdsRef = useRef<ReadonlySet<number>>(savingReportIds);
-	const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
+	// ファイルを取っている間、その行の「開く」を押せなくする。続けて押すと同じファイルを何本も並べて取り、
+	// 大きなファイル（上限はサーバーの Upload:MaxRequestBytes）だとその本数分のメモリを使うため（取ったファイルは 40 秒残す。objectUrlRevokeDelayMilliseconds）
+	const [openingReportIds, setOpeningReportIds] = useState<ReadonlySet<number>>(
+		new Set(),
+	);
+	// 画面が描き直される前に続けて押されても、ここで見分ける（openReportFile）
+	const openingReportIdsRef = useRef<ReadonlySet<number>>(openingReportIds);
+	// 保存・開く・削除の失敗を出す。出す場所を1つにして、利用者がどこを見ればよいか迷わないようにする
+	const [operationErrorMessage, setOperationErrorMessage] = useState<
+		string | null
+	>(null);
 	// 一覧の読み直しの応答がまだ届いていないか。保存が終わった時点で届いていなければ、読み直しをやり直す（saveReportChanges）
 	const isReportsLoadingRef = useRef(false);
-	// 今の一覧の読み直しを止める道具。保存のあと、effect の後片付けを待たずにその場で止めるために持っておく（saveReportChanges）
+	// 今の一覧の読み直しを止める道具。保存・削除のあと、effect の後片付けを待たずにその場で止めるために持っておく（saveReportChanges・reloadWithoutReport）
 	const reportsAbortControllerRef = useRef<AbortController | null>(null);
 
-	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直すのは報告書を上げた・置き換えたときと、
+	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直すのは報告書を上げた・置き換えた・消したときと、
 	// 保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）だけ。
-	// 消したあと（#6）と、一覧の自動更新のとき（#7）に取り直す処理は、それぞれの Issue で作る
+	// 一覧の自動更新のとき（#7）に取り直す処理は、その Issue で作る
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は中で使わないが、変わったときに読み直すために入れている
 	useEffect(() => {
 		const controller = new AbortController();
@@ -97,6 +117,18 @@ export default function App() {
 		return () => controller.abort();
 	}, [facility, sort, reloadKey]);
 
+	// 施設名の一覧を読み直したとき、選んでいる施設が無くなっていたら（その施設の最後の報告書を消したなど）絞り込みを「すべて」に戻す。
+	// 戻さないと、プルダウンは選べる値に無いので「すべて」に見えるのに、一覧はその施設で絞ったまま 0 件になる。
+	// 削除の処理の中で「最後の1件だったか」を数えないのは、一覧が全件を持っているとは限らず、もう1人の削除にも効かないため。
+	// 読み終える前の facilities（[]）のときは facility も null（施設は読み終えた一覧からしか選べない）なので、読み終えたかの印は持たない。
+	// 施設名の一覧の読み込みに失敗したときは facilities が前のまま変わらないので、戻さない
+	// biome-ignore lint/correctness/useExhaustiveDependencies: selectFacility は描画のたびに作り直すが、中身は state の setter だけで変わらない
+	useEffect(() => {
+		if (facility !== null && !facilities.includes(facility)) {
+			selectFacility(null);
+		}
+	}, [facilities, facility]);
+
 	// 条件を変えたら、新しい一覧が届くまで前の条件の一覧を出さない。
 	// 読み込み中に戻すのを上の useEffect の中にまとめないのは、effect が描画のあとに動くため、
 	// 新しい条件のプルダウンと前の条件の表が一瞬並んで見えてしまうから
@@ -115,14 +147,23 @@ export default function App() {
 	}
 
 	function markSaving(reportId: number, isSaving: boolean) {
-		const nextIds = new Set(savingReportIdsRef.current);
-		if (isSaving) {
-			nextIds.add(reportId);
-		} else {
-			nextIds.delete(reportId);
-		}
+		const nextIds = toReportIdsWith(
+			savingReportIdsRef.current,
+			reportId,
+			isSaving,
+		);
 		savingReportIdsRef.current = nextIds;
 		setSavingReportIds(nextIds);
+	}
+
+	function markOpening(reportId: number, isOpening: boolean) {
+		const nextIds = toReportIdsWith(
+			openingReportIdsRef.current,
+			reportId,
+			isOpening,
+		);
+		openingReportIdsRef.current = nextIds;
+		setOpeningReportIds(nextIds);
 	}
 
 	// ID で探して置き換える。保存の途中に絞り込みを変えると、一覧は「読み込み中」や別の条件の一覧に変わっているので、
@@ -144,6 +185,73 @@ export default function App() {
 		});
 	}
 
+	// 一覧が loaded で、その ID の行があるときだけ外す（replaceReport と同じ理由）
+	function removeReport(reportId: number) {
+		setReportsState((current) => {
+			if (
+				current.status !== "loaded" ||
+				!current.reports.some((report) => report.id === reportId)
+			) {
+				return current;
+			}
+			return {
+				...current,
+				reports: current.reports.filter((report) => report.id !== reportId),
+			};
+		});
+	}
+
+	// 消した（または、もう1人が消していた）行を外し、一覧と施設名の一覧を読み直す。
+	// 前の読み直しはその場で止める。消す前に始まった読み直しが消したあとに届くと、消した行が一覧に戻るため（saveReportChanges と同じ理由）。
+	// 保存と違って、読み直しが途中かどうかにかかわらず必ず読み直す。その施設が無くなっていれば施設名の一覧から外すため
+	function reloadWithoutReport(reportId: number) {
+		removeReport(reportId);
+		reportsAbortControllerRef.current?.abort();
+		reloadReportsAndFacilities();
+	}
+
+	async function openReportFile(report: ReportResponse, reportLabel: string) {
+		if (openingReportIdsRef.current.has(report.id)) {
+			return;
+		}
+		setOperationErrorMessage(null);
+		markOpening(report.id, true);
+		try {
+			const { blob, fileName } = await downloadReportFile(report.id);
+			saveBlobAsFile(blob, fileName ?? fallbackReportFileName);
+		} catch (error) {
+			// 404 で FileNotFound でなければ、行がもう無い（もう1人が消していた）ので、削除と同じく一覧から外して読み直す
+			if (
+				error instanceof ApiResponseError &&
+				error.status === 404 &&
+				error.errorCode !== fileNotFoundErrorCode
+			) {
+				reloadWithoutReport(report.id);
+			}
+			setOperationErrorMessage(toOpenErrorMessage(error, reportLabel));
+		} finally {
+			markOpening(report.id, false);
+		}
+	}
+
+	// 送っている間はその行を保存中にして、入力・「開く」・「削除」を押せなくする。消している行への PATCH が 404 になるため
+	async function deleteReportAndReload(report: ReportResponse) {
+		setOperationErrorMessage(null);
+		markSaving(report.id, true);
+		try {
+			await deleteReport(report.id);
+			reloadWithoutReport(report.id);
+		} catch (error) {
+			// 404 はもう1人が先に消していたとき。利用者が望んだ「消えた状態」にはなっているので、成功と同じく一覧から外す
+			if (error instanceof ApiResponseError && error.status === 404) {
+				reloadWithoutReport(report.id);
+			}
+			setOperationErrorMessage(toDeleteErrorMessage(error));
+		} finally {
+			markSaving(report.id, false);
+		}
+	}
+
 	// 失敗したら、もう一度一覧を取り直さずに、保存を始める前の行に戻す。
 	// 取り直すと、もう1人の変更まで混ざり、どれが元に戻ったのか分かりにくいため
 	async function saveReportChanges(
@@ -151,7 +259,7 @@ export default function App() {
 		changes: ReportUpdateRequest,
 		options: SaveOptions,
 	): Promise<boolean> {
-		setSaveErrorMessage(null);
+		setOperationErrorMessage(null);
 		markSaving(report.id, true);
 		if (options.isOptimistic) {
 			replaceReport({ ...report, ...changes });
@@ -170,7 +278,7 @@ export default function App() {
 			return true;
 		} catch (error) {
 			replaceReport(report);
-			setSaveErrorMessage(toSaveErrorMessage(error));
+			setOperationErrorMessage(toSaveErrorMessage(error));
 			return false;
 		} finally {
 			markSaving(report.id, false);
@@ -178,7 +286,7 @@ export default function App() {
 	}
 
 	function showInvalidAmountError() {
-		setSaveErrorMessage("金額は0以上の整数で入れてください");
+		setOperationErrorMessage("金額は0以上の整数で入れてください");
 	}
 
 	return (
@@ -192,17 +300,20 @@ export default function App() {
 				onFacilityChanged={selectFacility}
 				onSortChanged={selectSort}
 			/>
-			{saveErrorMessage !== null && (
-				<p className="report-save-error" role="alert">
-					{saveErrorMessage}
+			{operationErrorMessage !== null && (
+				<p className="report-operation-error" role="alert">
+					{operationErrorMessage}
 				</p>
 			)}
 			<ReportsContent
 				reportsState={reportsState}
 				isFacilitiesFailed={isFacilitiesFailed}
 				savingReportIds={savingReportIds}
+				openingReportIds={openingReportIds}
 				onReportChangesRequested={saveReportChanges}
 				onInvalidAmountEntered={showInvalidAmountError}
+				onReportFileOpenRequested={openReportFile}
+				onReportDeleteRequested={deleteReportAndReload}
 			/>
 		</main>
 	);
@@ -212,18 +323,27 @@ function ReportsContent({
 	reportsState,
 	isFacilitiesFailed,
 	savingReportIds,
+	openingReportIds,
 	onReportChangesRequested,
 	onInvalidAmountEntered,
+	onReportFileOpenRequested,
+	onReportDeleteRequested,
 }: {
 	reportsState: ReportsState;
 	isFacilitiesFailed: boolean;
 	savingReportIds: ReadonlySet<number>;
+	openingReportIds: ReadonlySet<number>;
 	onReportChangesRequested: (
 		report: ReportResponse,
 		changes: ReportUpdateRequest,
 		options: SaveOptions,
 	) => Promise<boolean>;
 	onInvalidAmountEntered: () => void;
+	onReportFileOpenRequested: (
+		report: ReportResponse,
+		reportLabel: string,
+	) => void;
+	onReportDeleteRequested: (report: ReportResponse) => void;
 }) {
 	// 施設名の一覧の失敗も、一覧の失敗と同じ場所・同じ文言で出す。
 	// 出さないと、プルダウンが「すべて」だけになり、絞り込めない理由が分からない
@@ -240,10 +360,29 @@ function ReportsContent({
 		<ReportTable
 			reports={reportsState.reports}
 			savingReportIds={savingReportIds}
+			openingReportIds={openingReportIds}
 			onReportChangesRequested={onReportChangesRequested}
 			onInvalidAmountEntered={onInvalidAmountEntered}
+			onReportFileOpenRequested={onReportFileOpenRequested}
+			onReportDeleteRequested={onReportDeleteRequested}
 		/>
 	);
+}
+
+// 保存中（markSaving）と取得中（markOpening）の ID の集まりを、元の集まりを変えずに作り直す。
+// 元を書き換えると、React が前と同じ値とみなして描き直さないため
+function toReportIdsWith(
+	reportIds: ReadonlySet<number>,
+	reportId: number,
+	isIncluded: boolean,
+): ReadonlySet<number> {
+	const nextIds = new Set(reportIds);
+	if (isIncluded) {
+		nextIds.add(reportId);
+	} else {
+		nextIds.delete(reportId);
+	}
+	return nextIds;
 }
 
 // 読み直した一覧のうち、保存中の行だけは今の一覧の行（プルダウンなどは先に書き換えた値、備考は保存前の値）を残す。
@@ -275,4 +414,39 @@ function toSaveErrorMessage(error: unknown): string {
 		return `保存できませんでした（${error.status}）。もう一度操作してください`;
 	}
 	return "保存できませんでした。通信を確かめてもう一度操作してください";
+}
+
+function toOpenErrorMessage(error: unknown, reportLabel: string): string {
+	if (error instanceof ApiResponseError) {
+		if (error.status === 404 && error.errorCode === fileNotFoundErrorCode) {
+			return `「${reportLabel}」のファイルが見つかりません。同じ報告書をもう一度上げて置き換えてください`;
+		}
+		if (error.status === 404) {
+			return "この報告書はすでに削除されていました";
+		}
+		return `ファイルを開けませんでした（${error.status}）。もう一度操作してください`;
+	}
+	return "ファイルを開けませんでした。通信を確かめてもう一度操作してください";
+}
+
+function toDeleteErrorMessage(error: unknown): string {
+	if (error instanceof ApiResponseError) {
+		if (error.status === 404) {
+			return "この報告書はすでに削除されていました";
+		}
+		return `削除できませんでした（${error.status}）。もう一度操作してください`;
+	}
+	return "削除できませんでした。通信を確かめてもう一度操作してください";
+}
+
+// 見えないリンクを作って押させ、ブラウザに保存させる。
+// URL をすぐに解放しないのは、click() の直後に解放すると保存が始まらないブラウザがあると言われるため（不確か。計画の U-04）。
+// 待つ長さは、ブラウザに保存させるライブラリの FileSaver.js が使っている 40 秒に合わせた。その間はファイル1つ分のメモリを使う
+function saveBlobAsFile(blob: Blob, fileName: string) {
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement("a");
+	link.href = url;
+	link.download = fileName;
+	link.click();
+	setTimeout(() => URL.revokeObjectURL(url), objectUrlRevokeDelayMilliseconds);
 }

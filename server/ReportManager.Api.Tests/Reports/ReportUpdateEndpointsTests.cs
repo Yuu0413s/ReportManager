@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -7,7 +6,6 @@ using System.Text.Json.Serialization;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 using ReportManager.Api.Data;
@@ -25,7 +23,7 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
 
     private static readonly DateTime SeededAt = new(2026, 12, 1, 10, 0, 0);
 
-    private readonly RivalUpdateInterceptor rivalUpdate = new();
+    private readonly RivalCommandInterceptor rivalUpdate = new();
     private readonly TestWebApplicationFactory factory;
     private readonly HttpClient client;
 
@@ -312,6 +310,7 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
     {
         var seeded = await SeedReportAsync(BillingInstruction.WithoutEstimate, note: "備考です", amount: 12000);
         rivalUpdate.Arm(
+            "UPDATE \"Reports\"",
             $"""UPDATE "Reports" SET "BillingInstruction" = 'NoBilling', "Note" = NULL, "Amount" = NULL WHERE "Id" = {seeded.Id}""",
             times: 1);
 
@@ -330,7 +329,7 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
     public async Task 至急を送りその直前にもう1人が金額を変えるともう1人の金額を残したまま至急だけが変わる()
     {
         var seeded = await SeedReportAsync(BillingInstruction.WithoutEstimate, note: "備考です", amount: 12000);
-        rivalUpdate.Arm($"""UPDATE "Reports" SET "Amount" = 99999 WHERE "Id" = {seeded.Id}""", times: 1);
+        rivalUpdate.Arm("UPDATE \"Reports\"", $"""UPDATE "Reports" SET "Amount" = 99999 WHERE "Id" = {seeded.Id}""", times: 1);
 
         var response = await PatchAsync(seeded.Id, """{"isUrgent": true}""");
 
@@ -345,7 +344,7 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
     public async Task UPDATEのたびにもう1人が値を変えると3回でやめて500になり行はもう1人の値のまま()
     {
         var seeded = await SeedReportAsync(BillingInstruction.WithoutEstimate, note: "備考です", amount: 12000);
-        rivalUpdate.Arm($"""UPDATE "Reports" SET "Amount" = "Amount" + 1 WHERE "Id" = {seeded.Id}""", times: int.MaxValue);
+        rivalUpdate.Arm("UPDATE \"Reports\"", $"""UPDATE "Reports" SET "Amount" = "Amount" + 1 WHERE "Id" = {seeded.Id}""", times: int.MaxValue);
 
         var response = await PatchAsync(seeded.Id, """{"isUrgent": true}""");
 
@@ -428,56 +427,5 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
         Assert.Equal(seeded.IsUrgent, report.IsUrgent);
         Assert.Equal(seeded.IsBilled, report.IsBilled);
         Assert.Equal(seeded.UpdatedAt, report.UpdatedAt);
-    }
-
-    // サーバーが報告書の行を UPDATE する直前に、同じ接続で「もう1人の更新」の SQL を実行する。
-    // 2つの送信を並べて送るだけだと割り込みが起きるかが運しだいで、条件付きの更新を外してもテストが通ることがあるため
-    private sealed class RivalUpdateInterceptor : DbCommandInterceptor
-    {
-        private string? rivalSql;
-        private int remainingCount;
-
-        public int InterruptedCount { get; private set; }
-
-        public void Arm(string sql, int times)
-        {
-            rivalSql = sql;
-            remainingCount = times;
-        }
-
-        public override InterceptionResult<int> NonQueryExecuting(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<int> result)
-        {
-            RunRivalUpdateIfArmed(command);
-            return result;
-        }
-
-        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            RunRivalUpdateIfArmed(command);
-            return ValueTask.FromResult(result);
-        }
-
-        private void RunRivalUpdateIfArmed(DbCommand command)
-        {
-            if (rivalSql is null || remainingCount <= 0
-                || !command.CommandText.TrimStart().StartsWith("UPDATE \"Reports\"", StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            remainingCount--;
-            InterruptedCount++;
-            using var rivalCommand = command.Connection!.CreateCommand();
-            rivalCommand.Transaction = command.Transaction;
-            rivalCommand.CommandText = rivalSql;
-            rivalCommand.ExecuteNonQuery();
-        }
     }
 }
