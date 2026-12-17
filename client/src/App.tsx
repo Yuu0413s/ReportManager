@@ -46,7 +46,7 @@ export default function App() {
 	// 一覧を読む effect は savingReportIds を依存に入れず（保存のたびに読み直さないため）、ここから今の値を読む
 	const savingReportIdsRef = useRef<ReadonlySet<number>>(savingReportIds);
 	// ファイルを取っている間、その行の「開く」を押せなくする。続けて押すと同じファイルを何本も並べて取り、
-	// 大きなファイル（上限 100MB）だとその本数分のメモリを使うため（取ったファイルは 40 秒残す。objectUrlRevokeDelayMilliseconds）
+	// 大きなファイル（上限はサーバーの Upload:MaxRequestBytes）だとその本数分のメモリを使うため（取ったファイルは 40 秒残す。objectUrlRevokeDelayMilliseconds）
 	const [openingReportIds, setOpeningReportIds] = useState<ReadonlySet<number>>(
 		new Set(),
 	);
@@ -147,7 +147,7 @@ export default function App() {
 	}
 
 	function markSaving(reportId: number, isSaving: boolean) {
-		const nextIds = withReportId(
+		const nextIds = toReportIdsWith(
 			savingReportIdsRef.current,
 			reportId,
 			isSaving,
@@ -157,7 +157,7 @@ export default function App() {
 	}
 
 	function markOpening(reportId: number, isOpening: boolean) {
-		const nextIds = withReportId(
+		const nextIds = toReportIdsWith(
 			openingReportIdsRef.current,
 			reportId,
 			isOpening,
@@ -369,13 +369,9 @@ function ReportsContent({
 	);
 }
 
-// 読み直した一覧のうち、保存中の行だけは今の一覧の行（プルダウンなどは先に書き換えた値、備考は保存前の値）を残す。
-// 保存の前に DB を読んだ一覧が保存の応答より先に届いたとき、保存が終わるまでの間、行が一瞬古い値に戻って見えるのを防ぐため。
-// 逆に、保存の応答より後に届く場合は、保存が終わった時点で読み直しをやり直して防ぐ（saveReportChanges）。
-// 今の一覧にその行が無い（条件を変えた直後など）ときは、読み直した行を使う
 // 保存中（markSaving）と取得中（markOpening）の ID の集まりを、元の集まりを変えずに作り直す。
 // 元を書き換えると、React が前と同じ値とみなして描き直さないため
-function withReportId(
+function toReportIdsWith(
 	reportIds: ReadonlySet<number>,
 	reportId: number,
 	isIncluded: boolean,
@@ -389,6 +385,10 @@ function withReportId(
 	return nextIds;
 }
 
+// 読み直した一覧のうち、保存中の行だけは今の一覧の行（プルダウンなどは先に書き換えた値、備考は保存前の値）を残す。
+// 保存の前に DB を読んだ一覧が保存の応答より先に届いたとき、保存が終わるまでの間、行が一瞬古い値に戻って見えるのを防ぐため。
+// 逆に、保存の応答より後に届く場合は、保存が終わった時点で読み直しをやり直して防ぐ（saveReportChanges）。
+// 今の一覧にその行が無い（条件を変えた直後など）ときは、読み直した行を使う
 function keepReportsBeingSaved(
 	fetchedReports: ReportResponse[],
 	current: ReportsState,

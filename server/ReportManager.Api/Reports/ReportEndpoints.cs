@@ -436,7 +436,7 @@ public static class ReportEndpoints
         // 無いではなく権限が無い（UnauthorizedAccessException）と返るので、これも読み直す。
         // Windows のどの版から、消したファイルの名前がすぐ消えるのが既定になったかは確かめていない（#9 で配置先の版を確かめる）
         string? unopenedStoredFileName = null;
-        ExceptionDispatchInfo? accessDenied = null;
+        ExceptionDispatchInfo? accessDeniedException = null;
         for (var attempt = 1; attempt <= MaxDownloadAttempts; attempt++)
         {
             // AsNoTracking にするのは、やり直すたびに DB の今の値を読むため（ReplaceReportFile と同じ理由）
@@ -451,7 +451,7 @@ public static class ReportEndpoints
             {
                 // 権限が無いのは、本当の権限の誤りなので 500 にする。404 の FileNotFound にすると、
                 // 「ファイルが見つからないので置き換えてください」と案内してしまうため
-                accessDenied?.Throw();
+                accessDeniedException?.Throw();
 
                 // 行があるのにファイルが無いのは、フォルダを手で触ったなどの異常なので、利用者が置き換えで直す前に原因を追えるよう残す。
                 // TryOpenRead の中で残さないのは、差し替えと重なっただけ（異常ではない）のときにも残ってしまうため
@@ -471,13 +471,13 @@ public static class ReportEndpoints
             {
                 unopenedStoredFileName = report.StoredFileName;
                 // 読み直しても同じ保存名なら、元の例外をそのまま投げ直す（どこで失敗したかを残すため）
-                accessDenied = ExceptionDispatchInfo.Capture(exception);
+                accessDeniedException = ExceptionDispatchInfo.Capture(exception);
                 continue;
             }
             if (fileStream is null)
             {
                 unopenedStoredFileName = report.StoredFileName;
-                accessDenied = null;
+                accessDeniedException = null;
                 continue;
             }
 
