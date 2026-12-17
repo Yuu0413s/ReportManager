@@ -452,7 +452,7 @@ public static class ReportEndpoints
     }
 
     // 行を先に消し、ファイルはそのあとで消す。ファイルを先に消すと、そのあと行の削除が失敗したとき
-    // 「一覧には出るのにファイルが無い」報告書が残るため（登録の「ファイルが先、行があと」と同じく、行が無いファイルを指す状態を作らない）
+    // 「一覧には出るのにファイルが無い」報告書が残るため（登録の「ファイルが先、行があと」と同じく、無いファイルを指す行を作らない）
     private static async Task<Results<NoContent, ProblemHttpResult>> DeleteReport(
         int id,
         AppDbContext db,

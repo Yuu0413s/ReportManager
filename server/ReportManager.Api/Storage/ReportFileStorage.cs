@@ -60,13 +60,17 @@ public sealed class ReportFileStorage
                 FileAccess.Read,
                 FileShare.Read | FileShare.Delete);
         }
+        // 権限が無いなど（UnauthorizedAccessException）は null にせず投げ直す（500）。null にすると、本当の権限の誤りまで
+        // 「ファイルが見つからないので置き換えてください」と案内してしまうため。
+        // そのため古い Windows では、差し替えで消されて「削除保留」（名前は残るが開けない）になったファイルを開くと、読み直さずに 500 になる。
+        // 起きるのは別のダウンロード中に差し替えが重なったときだけで、押し直せば直る。どの版からその場で消えるのが既定かは確かめていない（#9 で配置先の版を確かめる）
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             return null;
         }
     }
 
-    // 消すのは要らなくなったファイルだけで、消せなくても利用者に見える結果（登録・重複・差し替え）は正しいので、例外にせず記録だけ残す。
+    // 消すのは要らなくなったファイルだけで、消せなくても利用者に見える結果（登録・重複・差し替え・削除）は正しいので、例外にせず記録だけ残す。
     // 例外にすると、Windows で誰かが古いファイルを開いていたとき、差し替えは済んでいるのに失敗と返ってしまう
     public bool TryDelete(string storedFileName)
     {

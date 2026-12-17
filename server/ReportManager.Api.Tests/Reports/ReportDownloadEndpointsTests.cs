@@ -134,14 +134,13 @@ public sealed class ReportDownloadEndpointsTests : IDisposable
         rivalCommand.Arm(
             "SELECT",
             $"""UPDATE "Reports" SET "StoredFileName" = 'x' || "StoredFileName" WHERE "Id" = {seeded.Id}""",
-            times: int.MaxValue,
-            skipCount: 1);
+            times: int.MaxValue);
 
         var response = await client.GetAsync($"/api/reports/{seeded.Id}/file");
 
         // 割り込みは解除されないので、ここで DB を読まない（読むとその SELECT の前にも割り込みが動く）
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
-        Assert.Equal(2, rivalCommand.InterruptedCount);
+        Assert.Equal(3, rivalCommand.InterruptedCount);
     }
 
     // ---- 補助 ----

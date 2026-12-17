@@ -127,7 +127,6 @@ public sealed class ReportFileStorageTests : IDisposable
     public async Task フォルダの部分を含む名前を開こうとするとArgumentExceptionを投げる()
     {
         // フォルダの外に実際のファイルを置いておく（ファイルが無いせいで開けなかった、とならないように）
-        await storage.SaveAsync(new MemoryStream([1]), CancellationToken.None);
         await File.WriteAllBytesAsync(Path.Combine(rootDirectory, "a.docx"), [9]);
 
         Assert.Throws<ArgumentException>(() => storage.TryOpenRead("../a.docx"));

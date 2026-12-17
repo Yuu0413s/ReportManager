@@ -221,7 +221,7 @@ public sealed class ReportDeleteEndpointsTests : IDisposable
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Equal(3, rivalCommand.InterruptedCount);
-        // 読み取り（SELECT）には割り込まないので、ここで DB を読んでよい
+        // 割り込むのは DELETE の直前だけなので、ここで DB を読んでも割り込みは動かない
         Assert.NotNull(await FindReportAsync(seeded.Id));
     }
 

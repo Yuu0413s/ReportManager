@@ -34,10 +34,11 @@ export default function App() {
 	const [reportsState, setReportsState] = useState<ReportsState>(loadingState);
 	const [facilities, setFacilities] = useState<string[]>([]);
 	const [isFacilitiesFailed, setIsFacilitiesFailed] = useState(false);
-	// 報告書を上げた・置き換えたとき、保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）に 1 増やし、
+	// 報告書を上げた・置き換えた・消したとき（reloadWithoutReport）、保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）に 1 増やし、
 	// 一覧と施設名の一覧を読み直させる
 	const [reloadKey, setReloadKey] = useState(0);
-	// 保存が終わるまで、その行の入力を押せなくする。続けて2つ変えたとき、前の保存の失敗で元に戻すと、あとの変更まで消えるため
+	// 保存・削除が終わるまで、その行の入力を押せなくする。続けて2つ変えたとき、前の保存の失敗で元に戻すと、あとの変更まで消えるため。
+	// 削除の送信中は、消している行への保存（PATCH）が 404 になるため（deleteReportAndReload）
 	const [savingReportIds, setSavingReportIds] = useState<ReadonlySet<number>>(
 		new Set(),
 	);
@@ -49,7 +50,7 @@ export default function App() {
 	>(null);
 	// 一覧の読み直しの応答がまだ届いていないか。保存が終わった時点で届いていなければ、読み直しをやり直す（saveReportChanges）
 	const isReportsLoadingRef = useRef(false);
-	// 今の一覧の読み直しを止める道具。保存のあと、effect の後片付けを待たずにその場で止めるために持っておく（saveReportChanges）
+	// 今の一覧の読み直しを止める道具。保存・削除のあと、effect の後片付けを待たずにその場で止めるために持っておく（saveReportChanges・reloadWithoutReport）
 	const reportsAbortControllerRef = useRef<AbortController | null>(null);
 
 	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直すのは報告書を上げた・置き換えた・消したときと、
@@ -170,7 +171,10 @@ export default function App() {
 	// 一覧が loaded で、その ID の行があるときだけ外す（replaceReport と同じ理由）
 	function removeReport(reportId: number) {
 		setReportsState((current) => {
-			if (current.status !== "loaded") {
+			if (
+				current.status !== "loaded" ||
+				!current.reports.some((report) => report.id === reportId)
+			) {
 				return current;
 			}
 			return {
