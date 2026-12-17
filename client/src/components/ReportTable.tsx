@@ -194,7 +194,12 @@ export function ReportTable({
 							{ isOptimistic: false },
 						)
 					}
-					onClosed={() => setEditingNoteReportId(null)}
+					// 今開いている行のときだけ閉じる。前のポップアップの遅れた知らせで、あとから開いた行のポップアップを閉じないため
+					onClosed={() =>
+						setEditingNoteReportId((currentId) =>
+							currentId === editingNoteReport.id ? null : currentId,
+						)
+					}
 				/>
 			)}
 		</>

@@ -27,6 +27,9 @@ public static class ReportEndpoints
 
     private const string InvalidUpdateRequestTitle = "送られた内容が正しくありません";
 
+    // 大きすぎるだけで中身が誤っているとは限らないので、400 の title とは分ける
+    private const string UpdateRequestTooLargeTitle = "送られた内容が大きすぎます";
+
     // 指示の変更の本文の上限。いちばん大きい本文は、5000文字の絵文字の備考を JSON のエスケープ（\uXXXX）で送ったときの約 60,000 バイト。
     // Kestrel の既定（30,000,000 バイト）に任せないのは、本文をすべてメモリに読むので、必要な量の 500 倍を受け付けてしまうため
     private const int MaxUpdateRequestBytes = 64 * 1024;
@@ -35,7 +38,7 @@ public static class ReportEndpoints
     // 既定に任せず値を明示し、画面（ReportUploadPanel.tsx の maxFilesPerUpload）と同じ値にして、送る前に画面で知らせる
     private const int MaxFilesPerUpload = 1024;
 
-    // ListReports と ReplaceReportFile で同じ形を返すため、1か所にまとめる。
+    // ListReports・ReplaceReportFile・UpdateReport で同じ形を返すため、1か所にまとめる。
     // Func ではなく Expression にするのは、EF Core が Select の中身を SQL に変換できるようにするため
     private static readonly Expression<Func<Report, ReportResponse>> ToResponse = report => new ReportResponse(
         report.Id,
@@ -389,7 +392,7 @@ public static class ReportEndpoints
         {
             return TypedResults.Problem(
                 statusCode: StatusCodes.Status413PayloadTooLarge,
-                title: InvalidUpdateRequestTitle,
+                title: UpdateRequestTooLargeTitle,
                 detail: $"本文は {MaxUpdateRequestBytes} バイトまでにしてください");
         }
         var parseResult = ParseUpdateRequest(request, body);
@@ -504,6 +507,12 @@ public static class ReportEndpoints
         catch (JsonException)
         {
             return new ReportUpdateRequestParseResult.Invalid("本文を JSON として読めません。同じ項目名を2回送っていないかも確かめてください");
+        }
+        catch (InvalidOperationException)
+        {
+            // "\ud800" のような対になっていないサロゲートは、JSON としては読めるが、項目名や値を文字列として取り出すときに例外になる。
+            // 項目ごとに捕まえず入口の1か所で捕まえるのは、項目を足したときの捕まえ忘れで 500 にしないため
+            return new ReportUpdateRequestParseResult.Invalid("項目名か値に、文字として読めない並び（対になっていないサロゲートなど）があります");
         }
     }
 

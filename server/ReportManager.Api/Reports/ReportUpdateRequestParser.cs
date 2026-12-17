@@ -15,7 +15,7 @@ public static class ReportUpdateRequestParser
 
     private const string AllowedNames = $"{BillingInstructionName}・{NoteName}・{AmountName}・{IsUrgentName}・{IsBilledName}";
 
-    // 同じ項目名が2回あるかは、ここでは見ない。JsonDocument を読むときに AllowDuplicateProperties = false で断る（ReportEndpoints.UpdateReport）
+    // 同じ項目名が2回あるかは、ここでは見ない。JsonDocument を読むときに AllowDuplicateProperties = false で断る（ReportEndpoints.ParseUpdateRequest）
     public static ReportUpdateRequestParseResult Parse(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object)

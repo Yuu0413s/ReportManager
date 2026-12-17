@@ -62,6 +62,15 @@ export function NoteEditDialog({
 					onClosed();
 				}
 			}}
+			// ブラウザは、操作を挟まずに Esc を2回押すと preventDefault() を無視して閉じることがある（Chrome の CloseWatcher）。
+			// 保存中に閉じられたら開き直す。閉じたままだと、保存が失敗したとき書いた備考とエラーが見えなくなるため
+			onClose={() => {
+				if (isSaving) {
+					dialogRef.current?.showModal();
+					return;
+				}
+				onClosed();
+			}}
 		>
 			<h2 id="note-dialog-heading" className="note-dialog__heading">
 				備考の編集（{reportLabel}）

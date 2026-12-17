@@ -179,6 +179,20 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
         await AssertUnchangedAsync(seeded);
     }
 
+    // 対になっていないサロゲートは JSON としては読めるが、文字列として取り出すときに例外になる。500 にせず 400 で断る
+    [Theory]
+    [InlineData("""{"billingInstruction": "\ud800"}""")] // 指示の値
+    [InlineData("""{"\ud800": true}""")] // 項目名
+    public async Task 対になっていないサロゲートを含む本文を送ると400をProblemDetailsで返し行は変わらない(string body)
+    {
+        var seeded = await SeedReportAsync(BillingInstruction.WithoutEstimate, note: "備考です", amount: 12000);
+
+        var response = await PatchAsync(seeded.Id, body);
+
+        AssertProblem(HttpStatusCode.BadRequest, response);
+        await AssertUnchangedAsync(seeded);
+    }
+
     // 事前の確認と Origin の確認に頼らず、JSON 以外の本文も Content-Type で断る（二重の守り）
     [Fact]
     public async Task ContentTypeがtext_plainの本文を送ると400を返し行は変わらない()
