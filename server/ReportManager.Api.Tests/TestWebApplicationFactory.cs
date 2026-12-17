@@ -11,40 +11,77 @@ using ReportManager.Api.Data;
 
 namespace ReportManager.Api.Tests;
 
-// テスト1つごとに作る。テストどうしで DB を共有すると、前のテストの行が残って結果が変わるため
+// テスト1つごとに作る。テストどうしで DB や保存したファイルを共有すると、前のテストの行やファイルが残って結果が変わるため
 public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
 {
+    // usesFileDatabase が true のときは null（Program.cs のとおり、データのフォルダの中のファイルの SQLite を使う）
+    private readonly SqliteConnection? connection;
+
+    // usesFileDatabase は、同時に送るテストだけで true にする。
+    // メモリ上の SQLite は1本の接続を使い回すので、同時に届いた処理を本番と同じ形で確かめられないため
+    public TestWebApplicationFactory(bool usesFileDatabase = false)
+    {
+        DataDirectory = Path.Combine(Path.GetTempPath(), "ReportManager.Api.Tests", Guid.NewGuid().ToString("N"));
+
+        if (!usesFileDatabase)
+        {
+            connection = new SqliteConnection("Data Source=:memory:");
+            connection.Open();
+        }
+    }
+
+    public string DataDirectory { get; }
+
+    public string ReportFilesDirectory => Path.Combine(DataDirectory, "reports");
+
+    // UTC の 15 時（日本時間の翌日 0 時）にしておき、9 時間を足し忘れると日付までずれて気づけるようにする
+    public FixedTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 12, 16, 15, 0, 0, TimeSpan.Zero));
+
     // メモリ上の SQLite は接続を閉じると中身が消えるので、テストの間ずっと開いたままにする。
     // テストから DB に保存された生の値を読むためにも使う
-    public SqliteConnection Connection { get; }
-
-    public TestWebApplicationFactory()
-    {
-        Connection = new SqliteConnection("Data Source=:memory:");
-        Connection.Open();
-    }
+    public SqliteConnection Connection =>
+        connection ?? throw new InvalidOperationException(
+            "ファイルの SQLite を使うときは Connection を使えません。Services から AppDbContext を取り出して読んでください。");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         // WebApplicationFactory は Development で立ち上がるので、上書きしないと
         // appsettings.Development.json のリポジトリの隣のフォルダ（開発用のデータ）を使ってしまう
-        builder.UseSetting("Storage:DataDirectory", Path.Combine(Path.GetTempPath(), "ReportManager.Api.Tests"));
+        builder.UseSetting("Storage:DataDirectory", DataDirectory);
 
         builder.ConfigureTestServices(services =>
         {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(Clock);
+
+            if (connection is null)
+            {
+                return;
+            }
+
             // IDbContextOptionsConfiguration も消さないと、Program.cs の UseSqlite（ファイルの DB）の設定が残る
             services.RemoveAll<DbContextOptions<AppDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
-            services.AddDbContext<AppDbContext>(options => options.UseSqlite(Connection));
+            services.AddDbContext<AppDbContext>(options => options.UseSqlite(connection));
         });
     }
 
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing)
+        if (!disposing)
         {
-            Connection.Dispose();
+            return;
+        }
+
+        connection?.Dispose();
+
+        // Microsoft.Data.Sqlite は接続を使い回すために DB のファイルを開いたまま持っていて、
+        // そのままだと Windows ではフォルダを消せないので、先に閉じさせる
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(DataDirectory))
+        {
+            Directory.Delete(DataDirectory, recursive: true);
         }
     }
 }

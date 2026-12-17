@@ -7,6 +7,8 @@
 	--color-line: #d9d9d9;
 	--color-surface: #f5f5f5;
 	--color-background: #ffffff;
+	/* 置き換えの確認の後ろの幕。文字の色 #222 を透かして使い、新しい色を増やさない */
+	--color-backdrop: rgba(34, 34, 34, 0.4);
 
 	/* Web フォントを読み込まないのは、社内のネットワークから外のサーバーに届くか分からないため。
 	   BIZ UDPGothic は Windows 10/11 に最初から入っている */
@@ -32,6 +34,9 @@
 	--space-32: 32px;
 
 	--radius: 4px;
+
+	/* 長いファイル名でも1〜2行に収まる幅 */
+	--dialog-width: 480px;
 
 	--border-width: 1px;
 	--focus-ring-width: 2px;
@@ -140,4 +145,127 @@ td.report-table__amount {
 	margin: 0;
 	color: var(--color-text-sub);
 	font-size: var(--font-size-body);
+}
+
+/* ---- アップロード欄 ---- */
+
+.upload-panel {
+	margin-bottom: var(--space-24);
+}
+
+/* 点線の枠は「ここに置ける場所」の印として使う */
+.upload-zone {
+	display: block;
+	padding: var(--space-24);
+	border: var(--border-width) dashed var(--color-line);
+	border-radius: var(--radius);
+	background: var(--color-surface);
+	font-size: var(--font-size-table);
+	text-align: center;
+	cursor: pointer;
+}
+
+.upload-zone--dragged-over {
+	border-style: solid;
+	border-color: var(--color-accent);
+}
+
+.upload-zone--disabled {
+	color: var(--color-text-sub);
+	cursor: not-allowed;
+}
+
+/* キーボードで選んだときに、隠した input の代わりに欄に枠を出す */
+.upload-zone:focus-within {
+	outline: var(--focus-ring-width) solid var(--color-accent);
+	outline-offset: var(--focus-ring-offset);
+}
+
+/* display: none にしないのは、Tab キーで欄を選べなくなるため。見た目だけ隠す */
+.upload-zone__input {
+	position: absolute;
+	clip-path: inset(50%);
+}
+
+.upload-panel__error {
+	margin: var(--space-12) 0 0;
+	font-size: var(--font-size-table);
+}
+
+/* ---- アップロードの結果 ---- */
+
+.upload-results {
+	margin: var(--space-12) 0 0;
+	padding: 0;
+	list-style: none;
+	font-size: var(--font-size-table);
+}
+
+.upload-results__row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-4) var(--space-16);
+	padding: var(--space-8) 0;
+	border-bottom: var(--border-width) solid var(--color-line);
+}
+
+.upload-results__file-name {
+	overflow-wrap: anywhere;
+}
+
+/* ---- 置き換えの確認 ---- */
+
+.replace-dialog {
+	width: var(--dialog-width);
+	max-width: calc(100% - var(--space-32));
+	padding: var(--space-24);
+	border: var(--border-width) solid var(--color-line);
+	border-radius: var(--radius);
+	background: var(--color-background);
+	color: var(--color-text);
+}
+
+.replace-dialog::backdrop {
+	background: var(--color-backdrop);
+}
+
+.replace-dialog__message {
+	margin: 0;
+	font-size: var(--font-size-body);
+	overflow-wrap: anywhere;
+}
+
+.replace-dialog__note {
+	margin: var(--space-8) 0 0;
+	color: var(--color-text-sub);
+	font-size: var(--font-size-table);
+}
+
+.replace-dialog__buttons {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-8);
+	margin-top: var(--space-24);
+}
+
+.replace-dialog__button {
+	padding: var(--space-8) var(--space-16);
+	border: var(--border-width) solid var(--color-line);
+	border-radius: var(--radius);
+	background: var(--color-background);
+	color: var(--color-text);
+	font: inherit;
+	font-size: var(--font-size-table);
+	cursor: pointer;
+}
+
+.replace-dialog__button--primary {
+	border-color: var(--color-accent);
+	background: var(--color-accent);
+	color: var(--color-background);
+}
+
+.replace-dialog__button:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-accent);
+	outline-offset: var(--focus-ring-offset);
 }

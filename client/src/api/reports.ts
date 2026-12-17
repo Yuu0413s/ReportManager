@@ -46,3 +46,75 @@ export async function fetchFacilities(signal?: AbortSignal): Promise<string[]> {
 	}
 	return response.json();
 }
+
+// サーバーの ReportManager.Api/Reports/ReportUploadResponse.cs の enum と同じ値
+export type ReportUploadStatus = "Registered" | "Duplicate" | "Invalid";
+
+// サーバーの ReportManager.Api/Reports/FileNameParser.cs の FileNameError と同じ値
+export type FileNameError =
+	| "InvalidExtension"
+	| "InvalidPrefix"
+	| "InvalidDateFormat"
+	| "NonexistentDate"
+	| "InvalidSequenceNumber"
+	| "EmptyFacilityName"
+	| "InvalidFacilityNameCharacter";
+
+// サーバーの ReportManager.Api/Reports/ReportUploadResponse.cs と同じ形。
+// 送ったファイルとの組み合わせは配列の位置で決める（fileName は表示に使うだけ）
+export type ReportUploadResponse = {
+	fileName: string;
+	status: ReportUploadStatus;
+	// Registered: 新しい報告書の ID / Duplicate: すでにある報告書の ID / Invalid: null
+	reportId: number | null;
+	// Invalid のときだけ理由が入る
+	error: FileNameError | null;
+};
+
+// 状態コードを持たせるのは、画面が状態コードを見て利用者に出す文を選び（413 は大きすぎる）、文の中にも出すため。
+// 利用者に出す文は画面が作るので、ここでは作らない
+export class ApiResponseError extends Error {
+	readonly status: number;
+
+	constructor(status: number) {
+		super(`API の応答が失敗でした（${status}）`);
+		this.name = "ApiResponseError";
+		this.status = status;
+	}
+}
+
+// Content-Type を自分で付けないのは、multipart の境界の文字列をブラウザに付けさせるため
+export async function uploadReports(
+	files: File[],
+): Promise<ReportUploadResponse[]> {
+	const formData = new FormData();
+	for (const file of files) {
+		formData.append("files", file);
+	}
+
+	const response = await fetch("/api/reports", {
+		method: "POST",
+		body: formData,
+	});
+	if (!response.ok) {
+		throw new ApiResponseError(response.status);
+	}
+	return response.json();
+}
+
+export async function replaceReportFile(
+	reportId: number,
+	file: File,
+): Promise<ReportResponse> {
+	const formData = new FormData();
+	formData.append("file", file);
+
+	const response = await fetch(`/api/reports/${reportId}/file`, {
+		method: "PUT",
+		body: formData,
+	});
+	if (!response.ok) {
+		throw new ApiResponseError(response.status);
+	}
+	return response.json();
+}

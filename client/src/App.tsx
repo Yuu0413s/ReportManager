@@ -7,6 +7,7 @@ import {
 } from "./api/reports.ts";
 import { ReportFilters } from "./components/ReportFilters.tsx";
 import { ReportTable } from "./components/ReportTable.tsx";
+import { ReportUploadPanel } from "./components/ReportUploadPanel.tsx";
 
 type ReportsState =
 	| { status: "loading" }
@@ -21,23 +22,32 @@ export default function App() {
 	const [reportsState, setReportsState] = useState<ReportsState>(loadingState);
 	const [facilities, setFacilities] = useState<string[]>([]);
 	const [isFacilitiesFailed, setIsFacilitiesFailed] = useState(false);
+	// 報告書を上げた・置き換えたときに 1 増やし、一覧と施設名の一覧を読み直させる
+	const [reloadKey, setReloadKey] = useState(0);
 
-	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直さない。
-	// 報告書を上げた・消したあと（#4・#6）と、一覧の自動更新のとき（#7）に取り直す処理は、それぞれの Issue で作る
+	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直すのは報告書を上げた・置き換えたときだけ。
+	// 消したあと（#6）と、一覧の自動更新のとき（#7）に取り直す処理は、それぞれの Issue で作る
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は中で使わないが、変わったときに読み直すために入れている
 	useEffect(() => {
 		const controller = new AbortController();
 		fetchFacilities(controller.signal)
-			.then(setFacilities)
+			.then((facilityNames) => {
+				setFacilities(facilityNames);
+				// 一度失敗したあとで読み直しに成功したときに、失敗の表示を消すため
+				setIsFacilitiesFailed(false);
+			})
 			.catch(() => {
 				if (!controller.signal.aborted) {
 					setIsFacilitiesFailed(true);
 				}
 			});
 		return () => controller.abort();
-	}, []);
+	}, [reloadKey]);
 
 	// 後片付けで止めるのは、プルダウンを続けて変えたとき、前の条件の応答があとから届いて
-	// 一覧を上書きし、プルダウンと一覧が食い違うのを防ぐため
+	// 一覧を上書きし、プルダウンと一覧が食い違うのを防ぐため。
+	// reloadKey で読み直すときは、条件が同じなので前の一覧を出したままにする（読み込み中…に戻すと表が消えて位置がずれる）
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は中で使わないが、変わったときに読み直すために入れている
 	useEffect(() => {
 		const controller = new AbortController();
 		fetchReports({ facility, sort, signal: controller.signal })
@@ -49,7 +59,7 @@ export default function App() {
 				}
 			});
 		return () => controller.abort();
-	}, [facility, sort]);
+	}, [facility, sort, reloadKey]);
 
 	// 条件を変えたら、新しい一覧が届くまで前の条件の一覧を出さない。
 	// 読み込み中に戻すのを上の useEffect の中にまとめないのは、effect が描画のあとに動くため、
@@ -64,9 +74,14 @@ export default function App() {
 		setReportsState(loadingState);
 	}
 
+	function reloadReportsAndFacilities() {
+		setReloadKey((currentKey) => currentKey + 1);
+	}
+
 	return (
 		<main className="report-page">
 			<h1 className="report-page__heading">作業報告書の管理</h1>
+			<ReportUploadPanel onReportsChanged={reloadReportsAndFacilities} />
 			<ReportFilters
 				facilities={facilities}
 				facility={facility}

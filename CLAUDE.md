@@ -49,6 +49,9 @@ ReportManager/
 - `appsettings.json` の `Storage:DataDirectory` で指定する。相対パスは `server/ReportManager.Api/` から数える
 - 開発中は `appsettings.Development.json` で、リポジトリの隣の `../ReportManager-data/` を使う
 - SQLite のファイル（`ReportManager.db`）と Word ファイルは、リポジトリに入れない
+- Word ファイルは `Storage:DataDirectory` の中の `reports/` に、GUID の名前で保存する
+- 1回に送れる大きさの上限は `appsettings.json` の `Upload:MaxRequestBytes`（バイト）。無い・0 以下だとサーバーは起動しない。社内サーバーの上限（IIS など。#9）も同じ値にする
+- アップロードは、送り元の `Origin` があり、そのホストとポートが届いた先の `Host` と違えば 403 にする（`Origin` が無い送信は通す。`ReportEndpoints.cs` の `RejectCrossOriginRequestAsync`）。前に中継サーバー（IIS など。#9）を置くときは、`Host` を書き換えない設定にする（開発中の Vite では `changeOrigin: false`）
 
 ## このプロジェクト固有のルール
 （未定。開発しながら追記する）

@@ -1,7 +1,12 @@
+using System.Linq.Expressions;
+
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 using ReportManager.Api.Data;
+using ReportManager.Api.Storage;
 
 namespace ReportManager.Api.Reports;
 
@@ -10,12 +15,80 @@ public static class ReportEndpoints
     private const string NewestFirst = "newest";
     private const string OldestFirst = "oldest";
 
-    public static IEndpointRouteBuilder MapReportEndpoints(this IEndpointRouteBuilder endpoints)
+    // SQLite は NOT NULL・CHECK・UNIQUE の違反をすべて 19（SQLITE_CONSTRAINT）にするので、19 だけで見ると CHECK の違反まで重複と返してしまう。
+    // 拡張コード 2067（SQLITE_CONSTRAINT_UNIQUE）は UNIQUE の違反だけを指す（https://www.sqlite.org/rescode.html#constraint_unique）
+    private const int SqliteConstraintUnique = 2067;
+
+    private const int MaxReplaceAttempts = 3;
+
+    // フォームの読み取りの件数の上限（初期値 1024）はファイルの数にも効き、超えると 1 件も登録せずに 400 になる。
+    // 既定に任せず値を明示し、画面（ReportUploadPanel.tsx の maxFilesPerUpload）と同じ値にして、送る前に画面で知らせる
+    private const int MaxFilesPerUpload = 1024;
+
+    // ListReports と ReplaceReportFile で同じ形を返すため、1か所にまとめる。
+    // Func ではなく Expression にするのは、EF Core が Select の中身を SQL に変換できるようにするため
+    private static readonly Expression<Func<Report, ReportResponse>> ToResponse = report => new ReportResponse(
+        report.Id,
+        report.FacilityName,
+        report.WorkDate,
+        report.SequenceNumber,
+        report.BillingInstruction,
+        report.Note,
+        report.Amount,
+        report.IsUrgent,
+        report.IsBilled);
+
+    public static IEndpointRouteBuilder MapReportEndpoints(this IEndpointRouteBuilder endpoints, long maxUploadBytes)
     {
         endpoints.MapGet("/api/reports", ListReports);
         endpoints.MapGet("/api/facilities", ListFacilities);
+        endpoints.MapPost("/api/reports", UploadReports).AcceptReportFiles(maxUploadBytes);
+        endpoints.MapPut("/api/reports/{id:int}/file", ReplaceReportFile).AcceptReportFiles(maxUploadBytes);
         return endpoints;
     }
+
+    private static RouteHandlerBuilder AcceptReportFiles(this RouteHandlerBuilder builder, long maxUploadBytes) =>
+        builder
+            // よそのサイトからの送信は、antiforgery の合言葉ではなく RejectCrossOriginRequestAsync（Origin）で断る。
+            // 合言葉を配る API と画面の処理が増えるわりに、2人だけが社内で使う画面には Origin の確かめで足りるため。
+            // 今は antiforgery のサービスを登録していないので付けなくても動くが、あとで AddAntiforgery() を足したとき、
+            // ファイルを受け取るこのエンドポイントにだけ確認が自動で付き、アップロードが急に失敗するのを防ぐため明示する
+            .DisableAntiforgery()
+            .AddEndpointFilter(RejectCrossOriginRequestAsync)
+            // 上限は Kestrel の本文の上限（初期値 30,000,000 バイト）とフォームの読み取りの上限（初期値 128MB）の2か所で効くので、両方をそろえる。
+            // Kestrel 全体の上限を上げないのは、ファイルを受け取らないエンドポイントまで大きな送信を受け付けるため
+            .WithMetadata(new RequestSizeLimitAttribute(maxUploadBytes))
+            .WithFormOptions(multipartBodyLengthLimit: maxUploadBytes, valueCountLimit: MaxFilesPerUpload);
+
+    // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録されうる。
+    // ファイルを送る形（multipart/form-data）はブラウザが事前の確認をせずに送るので、CORS では止まらない。
+    // Sec-Fetch-Site で判定しないのは、ブラウザが HTTPS か localhost あての送信にしか付けず、社内の http の配置では
+    // 外部のページからの送信にも付かないため（https://w3c.github.io/webappsec-fetch-metadata/ ）。
+    // Origin はブラウザが POST・PUT に http でも必ず付け、ページのスクリプトからは消せない。
+    // "null"（外部のページが送り元を隠したとき）も断る。Origin が無い送信（curl など、ブラウザ以外）は通す。
+    // scheme は比べず、ホストとポートだけを比べる。前に HTTPS を終える中継サーバーを置いたとき、自分の画面からの送信まで断らないため。
+    // フィルターは引数を読み取ったあとに動くので、断るときも本文は受け取り終わっている（一時ファイルは処理のあとで消える）。行とファイルは作らない
+    private static async ValueTask<object?> RejectCrossOriginRequestAsync(
+        EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next)
+    {
+        var request = context.HttpContext.Request;
+        var origin = request.Headers.Origin.ToString();
+        if (origin.Length > 0 && !IsSameHostAndPort(origin, request.Host))
+        {
+            return TypedResults.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: "よそのサイトからの送信は受け付けません",
+                detail: "報告書の管理の画面から操作してください");
+        }
+
+        return await next(context);
+    }
+
+    // "null" や、値が2つ並んだ Origin（"a, b"）は URL として読めないので、同じとみなさない
+    private static bool IsSameHostAndPort(string origin, HostString host) =>
+        Uri.TryCreate(origin, UriKind.Absolute, out var originUri)
+        && string.Equals(originUri.Authority, host.Value, StringComparison.OrdinalIgnoreCase);
 
     // sort を enum で受けないのは、ASP.NET Core が Enum.TryParse で読み、定義に無い "5" のような数字の文字列も通してしまうため。
     // 画面は正しい値しか送らないので、それ以外の値は画面の不具合として 400 にする
@@ -59,16 +132,7 @@ public static class ReportEndpoints
         var reports = await orderedQuery
             .ThenBy(report => report.FacilityName)
             .ThenBy(report => report.SequenceNumber)
-            .Select(report => new ReportResponse(
-                report.Id,
-                report.FacilityName,
-                report.WorkDate,
-                report.SequenceNumber,
-                report.BillingInstruction,
-                report.Note,
-                report.Amount,
-                report.IsUrgent,
-                report.IsBilled))
+            .Select(ToResponse)
             .ToListAsync(cancellationToken);
 
         return TypedResults.Ok(reports);
@@ -87,4 +151,214 @@ public static class ReportEndpoints
 
         return TypedResults.Ok(facilityNames);
     }
+
+    // 重複や形式違いがあっても 200 を返し、ファイルごとの結果を配列で返す。1回の送信に成功と失敗が混ざり、全体の結果を1つの番号で表せないため
+    private static async Task<Results<Ok<List<ReportUploadResponse>>, ProblemHttpResult>> UploadReports(
+        IFormFileCollection files,
+        AppDbContext db,
+        ReportFileStorage storage,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        // IFormFileCollection はファイルが無いと空で届く。200 と空の配列を返すと、画面の不具合に気づけない
+        if (files.Count == 0)
+        {
+            return TypedResults.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "ファイルが付いていません",
+                detail: "報告書のファイルを1つ以上付けて送ってください");
+        }
+
+        // 並行に処理せず、送った順に1つずつ処理する。1回の送信に同じ報告書が2つあったとき、決まって前を登録し後ろを重複にするため。
+        // 画面は結果を配列の位置で送ったファイルと組にするので、順を変えない（ファイル名で組にすると、同じ名前のファイルの結果が上書きし合う）
+        var uploadResponses = new List<ReportUploadResponse>(files.Count);
+        foreach (var file in files)
+        {
+            uploadResponses.Add(await RegisterReportAsync(file, db, storage, timeProvider, cancellationToken));
+        }
+
+        return TypedResults.Ok(uploadResponses);
+    }
+
+    // 想定外の例外（ディスクがいっぱい・DB のエラーなど）は投げ直し、送信全体を 500 にする。それより前のファイルは登録されたまま残る
+    private static async Task<ReportUploadResponse> RegisterReportAsync(
+        IFormFile file,
+        AppDbContext db,
+        ReportFileStorage storage,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        var parseResult = FileNameParser.Parse(file.FileName);
+        if (parseResult is FileNameParseResult.Invalid invalid)
+        {
+            return new ReportUploadResponse(file.FileName, ReportUploadStatus.Invalid, ReportId: null, invalid.Error);
+        }
+        var parsed = (FileNameParseResult.Parsed)parseResult;
+
+        // 行より先にファイルを保存する。行が先だと、ファイルの保存に失敗したとき「一覧には出るのにファイルが無い報告書」が残るため
+        string storedFileName;
+        await using (var fileContent = file.OpenReadStream())
+        {
+            storedFileName = await storage.SaveAsync(fileContent, cancellationToken);
+        }
+
+        var now = JapanTime.Now(timeProvider);
+        var report = new Report
+        {
+            FacilityName = parsed.FacilityName,
+            WorkDate = parsed.WorkDate,
+            SequenceNumber = parsed.SequenceNumber,
+            // 受け取った名前のまま残す（正規化しない）。保存先のパスやヘッダーには使わない
+            OriginalFileName = file.FileName,
+            StoredFileName = storedFileName,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        db.Reports.Add(report);
+
+        try
+        {
+            // 同じ報告書があるかを先に SELECT で確かめない。確かめてから足すまでの間にもう1人の登録が割り込むと、両方が「無い」と判断するため。
+            // ユニーク制約は DB が1つの操作の中で守るので、割り込みが起きても二重には入らない。
+            // INSERT ... ON CONFLICT DO NOTHING を SQL で書く案は、Report に項目を足したときに SQL を直し忘れやすいので採らなかった
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (IsUniqueConstraintViolation(exception))
+        {
+            // 1回の送信の全ファイルを同じ DbContext で処理するので、失敗した行を追跡から外す。
+            // 外さないと、次のファイルの SaveChangesAsync がこの行をもう一度 INSERT しようとして、後ろのファイルまで重複になる。
+            // ChangeTracker.Clear() を使わないのは、ほかの追跡まで消すため
+            db.Entry(report).State = EntityState.Detached;
+            storage.TryDelete(storedFileName);
+
+            var existingReportId = await db.Reports
+                .Where(existing => existing.FacilityName == parsed.FacilityName
+                    && existing.WorkDate == parsed.WorkDate
+                    && existing.SequenceNumber == parsed.SequenceNumber)
+                .Select(existing => existing.Id)
+                .SingleAsync(cancellationToken);
+            return new ReportUploadResponse(file.FileName, ReportUploadStatus.Duplicate, existingReportId, Error: null);
+        }
+        catch
+        {
+            db.Entry(report).State = EntityState.Detached;
+            storage.TryDelete(storedFileName);
+            throw;
+        }
+
+        return new ReportUploadResponse(file.FileName, ReportUploadStatus.Registered, report.Id, Error: null);
+    }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>
+        exception.InnerException is SqliteException { SqliteExtendedErrorCode: SqliteConstraintUnique };
+
+    // 指示・備考・金額・至急・請求済みは残し、ファイルと元のファイル名と更新日時だけを変える
+    private static async Task<Results<Ok<ReportResponse>, ProblemHttpResult>> ReplaceReportFile(
+        int id,
+        // null を許さない IFormFile にしないのは、ファイルが無いときに本文の無い 400 が自動で返り、ProblemDetails の形にならないため
+        IFormFile? file,
+        AppDbContext db,
+        ReportFileStorage storage,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        if (file is null)
+        {
+            return TypedResults.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "ファイルが付いていません",
+                detail: "差し替える報告書のファイルを file の名前で付けて送ってください");
+        }
+
+        var parseResult = FileNameParser.Parse(file.FileName);
+
+        // 同じ報告書を2人が同時に差し替え、自分が読んだあとで保存名が変わっていたときは、読み直してやり直す。
+        // 同じ報告書を同時に差し替えるのは、どちらも同じファイルで置き換えたい場面なので、409 にせず、あとの人の差し替えで上書きしてよい
+        for (var attempt = 1; attempt <= MaxReplaceAttempts; attempt++)
+        {
+            // AsNoTracking にするのは、やり直すたびに DB の今の値を読むため。追跡つきだと、EF Core はすでに持っている行を
+            // DB の新しい値で上書きせずに返し、ExecuteUpdateAsync もその行を書き換えないので、やり直しても古い保存名しか見えない
+            var report = await db.Reports.AsNoTracking().SingleOrDefaultAsync(target => target.Id == id, cancellationToken);
+            if (report is null)
+            {
+                return BuildReportNotFoundProblem(id);
+            }
+
+            // 下の2つの確認はやり直しても答えが変わらないが、ループの外に出さない。
+            // 無い ID には形式違いより先に 404 を返すためと、比べる相手の行を読んでから判定するため
+            if (parseResult is FileNameParseResult.Invalid invalid)
+            {
+                return TypedResults.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "ファイル名の形式が正しくありません",
+                    detail: $"{file.FileName} は報告書のファイル名の形式になっていません",
+                    extensions: new Dictionary<string, object?> { ["error"] = invalid.Error.ToString() });
+            }
+            var parsed = (FileNameParseResult.Parsed)parseResult;
+
+            // ファイル名の文字列どうしではなく、パーサが正規化した値で比べる。Ａ病院 と A病院 のような全角・半角だけの違いを、
+            // POST で重複と判断したときと同じ基準で同じ報告書とみなすため
+            if (parsed.FacilityName != report.FacilityName
+                || parsed.WorkDate != report.WorkDate
+                || parsed.SequenceNumber != report.SequenceNumber)
+            {
+                return TypedResults.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "別の報告書のファイルです",
+                    detail: "施設名・作業日・連番が、差し替える報告書と同じファイルを選んでください");
+            }
+
+            // 古いファイルを先に消さない。新しいファイルの保存や行の更新に失敗したとき、行がどのファイルも指さなくなるため
+            string newStoredFileName;
+            await using (var fileContent = file.OpenReadStream())
+            {
+                newStoredFileName = await storage.SaveAsync(fileContent, cancellationToken);
+            }
+
+            int updatedCount;
+            try
+            {
+                // 保存名も条件に入れるのは、もう1人が同時に差し替えて保存名が変わったことに気づき、消すべき古いファイルを取り違えないため
+                var now = JapanTime.Now(timeProvider);
+                updatedCount = await db.Reports
+                    .Where(target => target.Id == id && target.StoredFileName == report.StoredFileName)
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(target => target.StoredFileName, newStoredFileName)
+                            .SetProperty(target => target.OriginalFileName, file.FileName)
+                            .SetProperty(target => target.UpdatedAt, now),
+                        cancellationToken);
+            }
+            catch
+            {
+                storage.TryDelete(newStoredFileName);
+                throw;
+            }
+
+            if (updatedCount == 0)
+            {
+                storage.TryDelete(newStoredFileName);
+                continue;
+            }
+
+            storage.TryDelete(report.StoredFileName);
+
+            // 読んだ行（report）から作らず、DB から読み直す。ExecuteUpdateAsync は読んだ行を書き換えないので、
+            // ReportResponse に更新日時などを足したとき、差し替える前の値を黙って返すようになるため
+            var replacedReport = await db.Reports
+                .Where(target => target.Id == id)
+                .Select(ToResponse)
+                .SingleOrDefaultAsync(cancellationToken);
+            return replacedReport is null ? BuildReportNotFoundProblem(id) : TypedResults.Ok(replacedReport);
+        }
+
+        throw new InvalidOperationException(
+            $"報告書 {id} のファイルを {MaxReplaceAttempts} 回続けて差し替えられませんでした。ほかの差し替えと重なり続けています。");
+    }
+
+    private static ProblemHttpResult BuildReportNotFoundProblem(int id) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status404NotFound,
+            title: "報告書が見つかりません",
+            detail: $"ID が {id} の報告書はありません");
 }
