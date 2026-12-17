@@ -25,6 +25,17 @@ public static class ReportEndpoints
     // 差し替え（MaxReplaceAttempts）と別の定数にするのは、回数を別々に変えられるようにするため
     private const int MaxUpdateAttempts = 3;
 
+    // MaxUpdateAttempts と同じく、回数を別々に変えられるよう定数を分ける
+    private const int MaxDownloadAttempts = 3;
+    private const int MaxDeleteAttempts = 3;
+
+    private const string WordContentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    // 404 の ProblemDetails の error。画面は FileNotFound のときだけ「もう一度上げて置き換えてください」と案内する
+    // （画面の api/reports.ts の fileNotFoundErrorCode と同じ値）。title の文字列で見分けさせないのは、文言を直すと画面が壊れるため
+    private const string ReportNotFoundErrorCode = "ReportNotFound";
+    private const string FileNotFoundErrorCode = "FileNotFound";
+
     private const string InvalidUpdateRequestTitle = "送られた内容が正しくありません";
 
     // 大きすぎるだけで中身が誤っているとは限らないので、400 の title とは分ける
@@ -57,10 +68,14 @@ public static class ReportEndpoints
         endpoints.MapGet("/api/facilities", ListFacilities);
         endpoints.MapPost("/api/reports", UploadReports).AcceptReportFiles(maxUploadBytes);
         endpoints.MapPut("/api/reports/{id:int}/file", ReplaceReportFile).AcceptReportFiles(maxUploadBytes);
-        // ファイルを受け取らないので、AcceptReportFiles（上限・antiforgery の設定）は付けない。
-        // PATCH はよそのサイトから送るとブラウザが必ず事前の確認をし、CORS を設定していないのでそこで止まるが、
-        // その設定に頼らず、アップロードと同じ Origin の確認でも断る（二重の守り）
+        // データを変えず、よそのサイトが送らせても中身は読めない（同じ送り元の決まり）ので、Origin の確認は付けない。
+        // ブラウザは GET にほぼ Origin を付けないので、付けても効き目が無い
+        endpoints.MapGet("/api/reports/{id:int}/file", DownloadReportFile);
+        // PATCH・DELETE はファイルを受け取らないので、AcceptReportFiles（上限・antiforgery の設定）は付けない。
+        // どちらもよそのサイトから送るとブラウザが必ず事前の確認をし、CORS を設定していないのでそこで止まるが、
+        // その設定に頼らず、アップロードと同じ Origin の確認でも断る（二重の守り。削除は元に戻せない）
         endpoints.MapPatch("/api/reports/{id:int}", UpdateReport).AddEndpointFilter(RejectCrossOriginRequestAsync);
+        endpoints.MapDelete("/api/reports/{id:int}", DeleteReport).AddEndpointFilter(RejectCrossOriginRequestAsync);
         return endpoints;
     }
 
@@ -77,12 +92,12 @@ public static class ReportEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(maxUploadBytes))
             .WithFormOptions(multipartBodyLengthLimit: maxUploadBytes, valueCountLimit: MaxFilesPerUpload);
 
-    // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録・変更されうる。
+    // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録・変更・削除されうる。
     // ファイルを送る形（multipart/form-data）の POST・PUT はブラウザが事前の確認をせずに送るので、CORS では止まらない。
-    // PATCH（指示の変更）は事前の確認で止まるが、CORS の設定に頼らないよう同じ確認を付けている（MapReportEndpoints）。
+    // PATCH（指示の変更）と DELETE（削除）は事前の確認で止まるが、CORS の設定に頼らないよう同じ確認を付けている（MapReportEndpoints）。
     // Sec-Fetch-Site で判定しないのは、ブラウザが HTTPS か localhost あての送信にしか付けず、社内の http の配置では
     // 外部のページからの送信にも付かないため（https://w3c.github.io/webappsec-fetch-metadata/ ）。
-    // Origin はブラウザが POST・PUT・PATCH に http でも必ず付け、ページのスクリプトからは消せない。
+    // Origin はブラウザが POST・PUT・PATCH・DELETE に http でも必ず付け、ページのスクリプトからは消せない。
     // "null"（外部のページが送り元を隠したとき）も断る。Origin が無い送信（curl など、ブラウザ以外）は通す。
     // scheme は比べず、ホストとポートだけを比べる。前に HTTPS を終える中継サーバーを置いたとき、自分の画面からの送信まで断らないため。
     // ファイルを送るエンドポイントでは、フィルターは引数（ファイル）を読み取ったあとに動くので、断るときも本文は受け取り終わっている
@@ -375,6 +390,105 @@ public static class ReportEndpoints
             $"報告書 {id} のファイルを {MaxReplaceAttempts} 回続けて差し替えられませんでした。ほかの差し替えと重なり続けています。");
     }
 
+    // 受け取ったときの元のファイル名でダウンロードさせる。
+    // 画面が「行が無い」と「ファイルが無い」を見分けて案内を変えられるよう、404 の error を分ける
+    private static async Task<Results<FileStreamHttpResult, ProblemHttpResult>> DownloadReportFile(
+        int id,
+        AppDbContext db,
+        ReportFileStorage storage,
+        HttpContext httpContext,
+        // ILogger<ReportEndpoints> にしないのは、ReportEndpoints が static クラスで型引数に使えないため
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        // 差し替えは「行の保存名を変える → 古いファイルを消す」の順に動くので、古い保存名を読んだ直後に差し替えが終わると古いファイルはもう無い。
+        // すぐ FileNotFound にすると、ファイルはあるのに「置き換えてください」と案内してしまうので、行を読み直して新しい保存名で開き直す。
+        // 行とファイルの読み出しをロックで囲む案は、SQLite とファイルをまたぐ仕組みが要り、2人で使う規模には重いので採らなかった
+        string? missingStoredFileName = null;
+        for (var attempt = 1; attempt <= MaxDownloadAttempts; attempt++)
+        {
+            // AsNoTracking にするのは、やり直すたびに DB の今の値を読むため（ReplaceReportFile と同じ理由）
+            var report = await db.Reports.AsNoTracking().SingleOrDefaultAsync(target => target.Id == id, cancellationToken);
+            if (report is null)
+            {
+                return BuildReportNotFoundProblem(id);
+            }
+
+            // 読み直しても保存名が同じなら、差し替えと重なったのではなく本当に無い
+            if (report.StoredFileName == missingStoredFileName)
+            {
+                // 行があるのにファイルが無いのは、フォルダを手で触ったなどの異常なので、利用者が置き換えで直す前に原因を追えるよう残す。
+                // TryOpenRead の中で残さないのは、差し替えと重なっただけ（異常ではない）のときにも残ってしまうため
+                loggerFactory.CreateLogger(typeof(ReportEndpoints)).LogWarning(
+                    "報告書の行はあるのにファイルが見つかりません: {ReportId} {StoredFileName}",
+                    id,
+                    report.StoredFileName);
+                return BuildReportFileNotFoundProblem(id);
+            }
+
+            var fileStream = storage.TryOpenRead(report.StoredFileName);
+            if (fileStream is null)
+            {
+                missingStoredFileName = report.StoredFileName;
+                continue;
+            }
+
+            // 差し替えると同じ URL で中身が変わるので、ブラウザや途中の中継サーバー（#9 の IIS など）にとっておかせない。
+            // 今の応答には Last-Modified などを付けないので既定でもとっておかれない見込みだが、既定に任せず明示する
+            httpContext.Response.Headers.CacheControl = "no-store";
+
+            // Content-Disposition は自分で組み立てずフレームワークに任せる。日本語の名前は filename*=UTF-8''… の形（RFC 6266）にする必要があり、
+            // " や改行の扱いを誤りやすいため。名前は施設名などから組み立て直さず、受け取ったままの元のファイル名（Ａ病院 や .DOCX のまま）を使う。
+            // ストリームは応答を送り終えたあとにフレームワークが閉じる
+            return TypedResults.File(
+                fileStream,
+                contentType: WordContentType,
+                fileDownloadName: report.OriginalFileName,
+                enableRangeProcessing: false);
+        }
+
+        throw new InvalidOperationException(
+            $"報告書 {id} のファイルを {MaxDownloadAttempts} 回続けて開けませんでした。ほかの差し替えと重なり続けています。");
+    }
+
+    // 行を先に消し、ファイルはそのあとで消す。ファイルを先に消すと、そのあと行の削除が失敗したとき
+    // 「一覧には出るのにファイルが無い」報告書が残るため（登録の「ファイルが先、行があと」と同じく、行が無いファイルを指す状態を作らない）
+    private static async Task<Results<NoContent, ProblemHttpResult>> DeleteReport(
+        int id,
+        AppDbContext db,
+        ReportFileStorage storage,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; attempt <= MaxDeleteAttempts; attempt++)
+        {
+            // AsNoTracking にするのは、やり直すたびに DB の今の値を読むため（ReplaceReportFile と同じ理由）
+            var report = await db.Reports.AsNoTracking().SingleOrDefaultAsync(target => target.Id == id, cancellationToken);
+            if (report is null)
+            {
+                return BuildReportNotFoundProblem(id);
+            }
+
+            // 保存名も条件に入れるのは、読んでから消すまでの間にもう1人が差し替えたとき、消すファイルを古い保存名で取り違えないため。
+            // 取り違えると、差し替えたあとのファイルがどの行からも指されずに残る。
+            // DELETE ... RETURNING で消した行の保存名を受け取る案は、ExecuteDeleteAsync が消した行の値を返せず SQL を手で書くことになるので採らなかった。
+            // 追跡つきで読んで Remove する案は、主キーだけを条件にした DELETE になり、同じ取り違えが起きる
+            var deletedCount = await db.Reports
+                .Where(target => target.Id == id && target.StoredFileName == report.StoredFileName)
+                .ExecuteDeleteAsync(cancellationToken);
+            if (deletedCount == 0)
+            {
+                continue;
+            }
+
+            // 消せなくても 204 を返す（警告は TryDelete が残す）。行を消したので、一覧にもダウンロードにも出ず、利用者に見える結果は正しい
+            storage.TryDelete(report.StoredFileName);
+            return TypedResults.NoContent();
+        }
+
+        throw new InvalidOperationException(
+            $"報告書 {id} を {MaxDeleteAttempts} 回続けて消せませんでした。ほかの差し替えと重なり続けています。");
+    }
+
     // 指示・備考・金額・至急・請求済みのうち、送られた項目だけを変える。ファイルと元のファイル名は変えない
     private static async Task<Results<Ok<ReportResponse>, ProblemHttpResult>> UpdateReport(
         int id,
@@ -535,5 +649,14 @@ public static class ReportEndpoints
         TypedResults.Problem(
             statusCode: StatusCodes.Status404NotFound,
             title: "報告書が見つかりません",
-            detail: $"ID が {id} の報告書はありません");
+            detail: $"ID が {id} の報告書はありません",
+            extensions: new Dictionary<string, object?> { ["error"] = ReportNotFoundErrorCode });
+
+    // 状態コードを 500 に分けないのは、ディスクのエラーなどほかの 500 と見分けられなくなるため（api.md の「見つからないときは 404」のまま、error で分ける）
+    private static ProblemHttpResult BuildReportFileNotFoundProblem(int id) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status404NotFound,
+            title: "報告書のファイルが見つかりません",
+            detail: $"ID が {id} の報告書のファイルがありません。同じ報告書をもう一度上げて置き換えてください",
+            extensions: new Dictionary<string, object?> { ["error"] = FileNotFoundErrorCode });
 }

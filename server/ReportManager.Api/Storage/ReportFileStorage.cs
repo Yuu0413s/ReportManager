@@ -43,15 +43,34 @@ public sealed class ReportFileStorage
         return storedFileName;
     }
 
+    // 無いときは null。差し替えと重なったときにも起きる想定内の失敗なので、例外にしない。
+    // File.Exists で確かめてから開かないのは、確かめてから開くまでの間に差し替えや削除で消されうるため
+    public FileStream? TryOpenRead(string storedFileName)
+    {
+        ThrowIfContainsDirectory(storedFileName);
+
+        try
+        {
+            // FileShare.Delete を付けて、開いている間も差し替え・削除が古いファイルを消せるようにする。
+            // Windows は既定（File.OpenRead の FileShare.Read）だと開いているファイルを消せず、ダウンロード中に差し替えると
+            // 古いファイルがどの行からも指されずに残る。macOS・Linux は初めから消せるので、この違いはテストで確かめられない
+            return new FileStream(
+                Path.Combine(directory, storedFileName),
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read | FileShare.Delete);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
     // 消すのは要らなくなったファイルだけで、消せなくても利用者に見える結果（登録・重複・差し替え）は正しいので、例外にせず記録だけ残す。
     // 例外にすると、Windows で誰かが古いファイルを開いていたとき、差し替えは済んでいるのに失敗と返ってしまう
     public bool TryDelete(string storedFileName)
     {
-        // 呼ぶ側の誤り（DB の値が壊れているなど）で、保存先のフォルダの外のファイルを消さないため
-        if (Path.GetFileName(storedFileName) != storedFileName)
-        {
-            throw new ArgumentException($"保存名にフォルダの部分が含まれています: {storedFileName}", nameof(storedFileName));
-        }
+        ThrowIfContainsDirectory(storedFileName);
 
         try
         {
@@ -63,6 +82,15 @@ public sealed class ReportFileStorage
         {
             logger.LogWarning(exception, "要らなくなった報告書のファイルを消せませんでした: {StoredFileName}", storedFileName);
             return false;
+        }
+    }
+
+    // 呼ぶ側の誤り（DB の値が壊れているなど）で、保存先のフォルダの外のファイルを読んだり消したりしないため
+    private static void ThrowIfContainsDirectory(string storedFileName)
+    {
+        if (Path.GetFileName(storedFileName) != storedFileName)
+        {
+            throw new ArgumentException($"保存名にフォルダの部分が含まれています: {storedFileName}", nameof(storedFileName));
         }
     }
 }

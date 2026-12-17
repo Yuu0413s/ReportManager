@@ -51,7 +51,7 @@ ReportManager/
 - SQLite のファイル（`ReportManager.db`）と Word ファイルは、リポジトリに入れない
 - Word ファイルは `Storage:DataDirectory` の中の `reports/` に、GUID の名前で保存する
 - 1回に送れる大きさの上限は `appsettings.json` の `Upload:MaxRequestBytes`（バイト）。無い・0 以下だとサーバーは起動しない。社内サーバーの上限（IIS など。#9）も同じ値にする
-- アップロードと指示の変更（`PATCH /api/reports/{id}`）は、送り元の `Origin` があり、そのホストとポートが届いた先の `Host` と違えば 403 にする（`Origin` が無い送信は通す。`ReportEndpoints.cs` の `RejectCrossOriginRequestAsync`）。前に中継サーバー（IIS など。#9）を置くときは、`Host` を書き換えない設定にする（開発中の Vite では `changeOrigin: false`）。書き換えると、アップロードも指示の変更も 403 になる
+- アップロードと指示の変更（`PATCH /api/reports/{id}`）と削除（`DELETE /api/reports/{id}`）は、送り元の `Origin` があり、そのホストとポートが届いた先の `Host` と違えば 403 にする（`Origin` が無い送信は通す。`ReportEndpoints.cs` の `RejectCrossOriginRequestAsync`）。前に中継サーバー（IIS など。#9）を置くときは、`Host` を書き換えない設定にする（開発中の Vite では `changeOrigin: false`）。書き換えると、アップロードも指示の変更も削除も 403 になる
 
 ## このプロジェクト固有のルール
 （未定。開発しながら追記する）
