@@ -30,7 +30,8 @@ type UploadOutcome =
 	| { kind: "replacing" }
 	| { kind: "replaced" }
 	| { kind: "notReplaced" }
-	| { kind: "replaceFailed" };
+	// status は失敗の応答の状態コード。通信そのものの失敗など、状態コードが無いときは null
+	| { kind: "replaceFailed"; status: number | null };
 
 type UploadResultRow = {
 	// 置き換えるときに送り直すので、送ったファイルそのものを持っておく
@@ -71,16 +72,22 @@ export function ReportUploadPanel({
 		setSendErrorMessage(null);
 		setRows([]);
 		try {
-			const results = await uploadReports(files);
+			const uploadResponses = await uploadReports(files);
 			// 結果は送った順に1件ずつ返るので、配列の位置で送ったファイルと組にする。
 			// ファイル名で組にしないのは、別のフォルダから同じ名前のファイルを選んだとき、結果を取り違えるため
-			if (results.length !== files.length) {
+			if (uploadResponses.length !== files.length) {
 				throw new Error("送ったファイルと結果の数が合いません");
 			}
 			setRows(
-				results.map((result, index) => toResultRow(files[index], result)),
+				uploadResponses.map((uploadResponse, index) =>
+					toResultRow(files[index], uploadResponse),
+				),
 			);
-			if (results.some((result) => result.status === "Registered")) {
+			if (
+				uploadResponses.some(
+					(uploadResponse) => uploadResponse.status === "Registered",
+				)
+			) {
 				onReportsChanged();
 			}
 		} catch (error) {
@@ -107,8 +114,11 @@ export function ReportUploadPanel({
 			await replaceReportFile(row.outcome.reportId, row.file);
 			updateOutcome(index, { kind: "replaced" });
 			onReportsChanged();
-		} catch {
-			updateOutcome(index, { kind: "replaceFailed" });
+		} catch (error) {
+			updateOutcome(index, {
+				kind: "replaceFailed",
+				status: error instanceof ApiResponseError ? error.status : null,
+			});
 		}
 	}
 
@@ -121,23 +131,41 @@ export function ReportUploadPanel({
 	}
 
 	// dragover と drop は使えない間も preventDefault する。しないと、ブラウザがファイルを開いて画面が切り替わってしまう
-	function handleDragOver(event: DragEvent<HTMLLabelElement>) {
+	function highlightDropZone(event: DragEvent<HTMLLabelElement>) {
 		event.preventDefault();
 		if (!isBusy) {
 			setIsDraggedOver(true);
 		}
 	}
 
-	function handleDragLeave(event: DragEvent<HTMLLabelElement>) {
+	function clearDropZoneHighlight(event: DragEvent<HTMLLabelElement>) {
 		// 欄の中の文字の上に移ったときにも dragleave が起きるので、欄の外に出たときだけ戻す
 		if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
 			setIsDraggedOver(false);
 		}
 	}
 
-	function handleDrop(event: DragEvent<HTMLLabelElement>) {
+	function uploadDroppedFiles(event: DragEvent<HTMLLabelElement>) {
 		event.preventDefault();
 		setIsDraggedOver(false);
+		if (isBusy) {
+			return;
+		}
+
+		// フォルダが入っていたら1件も送らない。Chrome はフォルダを含む送信そのものに失敗し（不確か）、
+		// 一緒にドロップした正しいファイルも届かず、原因も分からないため。フォルダだけを外して送らないのは、
+		// 利用者はフォルダの中のファイルも上がったと思いかねないため
+		const containsFolder = Array.from(event.dataTransfer.items).some(
+			(item) => item.webkitGetAsEntry()?.isDirectory === true,
+		);
+		if (containsFolder) {
+			setRows([]);
+			setSendErrorMessage(
+				"フォルダは上げられません。フォルダを開き、中の Word ファイルを選んでドラッグしてください",
+			);
+			return;
+		}
+
 		void uploadFiles(Array.from(event.dataTransfer.files));
 	}
 
@@ -153,9 +181,9 @@ export function ReportUploadPanel({
 		<section className="upload-panel" aria-label="報告書を上げる">
 			<label
 				className={zoneClassName}
-				onDragOver={handleDragOver}
-				onDragLeave={handleDragLeave}
-				onDrop={handleDrop}
+				onDragOver={highlightDropZone}
+				onDragLeave={clearDropZoneHighlight}
+				onDrop={uploadDroppedFiles}
 			>
 				<input
 					type="file"
@@ -205,22 +233,26 @@ export function ReportUploadPanel({
 
 function toResultRow(
 	file: File,
-	result: ReportUploadResponse,
+	uploadResponse: ReportUploadResponse,
 ): UploadResultRow {
-	return { file, fileName: result.fileName, outcome: toOutcome(result) };
+	return {
+		file,
+		fileName: uploadResponse.fileName,
+		outcome: toOutcome(uploadResponse),
+	};
 }
 
-function toOutcome(result: ReportUploadResponse): UploadOutcome {
-	switch (result.status) {
+function toOutcome(uploadResponse: ReportUploadResponse): UploadOutcome {
+	switch (uploadResponse.status) {
 		case "Registered":
 			return { kind: "registered" };
 		case "Invalid":
-			return { kind: "invalid", error: result.error };
+			return { kind: "invalid", error: uploadResponse.error };
 		case "Duplicate":
 			// reportId が無いと置き換える先が分からないので、置き換えられなかったものとして出す
-			return result.reportId === null
-				? { kind: "replaceFailed" }
-				: { kind: "awaitingReplace", reportId: result.reportId };
+			return uploadResponse.reportId === null
+				? { kind: "replaceFailed", status: null }
+				: { kind: "awaitingReplace", reportId: uploadResponse.reportId };
 	}
 }
 
@@ -241,7 +273,9 @@ function toOutcomeText(outcome: UploadOutcome): string {
 		case "notReplaced":
 			return "置き換えませんでした";
 		case "replaceFailed":
-			return "置き換えられませんでした";
+			return outcome.status === null
+				? "置き換えられませんでした"
+				: `置き換えられませんでした（${outcome.status}）`;
 	}
 }
 
@@ -255,15 +289,14 @@ function toZoneText(isUploading: boolean, isConfirming: boolean): string {
 	return "Word ファイル（.docx）をここにドラッグするか、クリックして選んでください。複数まとめて上げられます";
 }
 
+// 利用者に出す文は、状態コードを見てここで組み立てる（API の関数では作らない）
 function toSendErrorMessage(error: unknown): string {
-	// 大きすぎて断られたときは、サーバーは1件も処理していないので、一覧を確かめるよう促さない
-	if (
-		error instanceof ApiResponseError &&
-		error.status === payloadTooLargeStatus
-	) {
-		return error.message;
+	if (!(error instanceof ApiResponseError)) {
+		return "上げられませんでした。登録できたものがあるか、一覧で確かめてください";
 	}
-	const reason =
-		error instanceof ApiResponseError ? error.message : "上げられませんでした";
-	return `${reason}。登録できたものがあるか、一覧で確かめてください`;
+	// 大きすぎて断られたときは、サーバーは1件も処理していないので、一覧を確かめるよう促さない
+	if (error.status === payloadTooLargeStatus) {
+		return `ファイルが大きすぎます（${error.status}）`;
+	}
+	return `上げられませんでした（${error.status}）。登録できたものがあるか、一覧で確かめてください`;
 }

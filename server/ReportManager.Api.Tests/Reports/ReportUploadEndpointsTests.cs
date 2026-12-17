@@ -48,12 +48,12 @@ public sealed class ReportUploadEndpointsTests : IDisposable
     [Fact]
     public async Task 形式どおりのファイルを1つ送るとRegisteredと新しい報告書のIDを返し施設名と作業日と連番と元のファイル名の入った行ができる()
     {
-        var results = await UploadAsync(("作業報告書_A病院_20261216-2.docx", ContentOf("A")));
+        var uploadResponses = await UploadAsync(("作業報告書_A病院_20261216-2.docx", ContentOf("A")));
 
-        var result = Assert.Single(results);
-        Assert.Equal(ReportUploadStatus.Registered, result.Status);
+        var uploadResponse = Assert.Single(uploadResponses);
+        Assert.Equal(ReportUploadStatus.Registered, uploadResponse.Status);
         var report = Assert.Single(await LoadReportsAsync());
-        Assert.Equal(report.Id, result.ReportId);
+        Assert.Equal(report.Id, uploadResponse.ReportId);
         Assert.Equal("A病院", report.FacilityName);
         Assert.Equal(Day16, report.WorkDate);
         Assert.Equal(2, report.SequenceNumber);
@@ -75,7 +75,7 @@ public sealed class ReportUploadEndpointsTests : IDisposable
     }
 
     [Fact]
-    public async Task 二つのファイルを登録するとStoredFileNameが重ならない()
+    public async Task ファイルを2つ登録するとStoredFileNameが重ならない()
     {
         await UploadAsync(
             ("作業報告書_A病院_20261216.docx", ContentOf("A")),
@@ -90,9 +90,9 @@ public sealed class ReportUploadEndpointsTests : IDisposable
     [Fact]
     public async Task 施設名に全角の円記号とピリオドを含むファイルを登録してもファイルは保存先のフォルダの中に1つだけでき施設名は正規化した値になる()
     {
-        var results = await UploadAsync(("作業報告書_＼．．＼．．＼Windows_20261216.docx", ContentOf("A")));
+        var uploadResponses = await UploadAsync(("作業報告書_＼．．＼．．＼Windows_20261216.docx", ContentOf("A")));
 
-        Assert.Equal(ReportUploadStatus.Registered, Assert.Single(results).Status);
+        Assert.Equal(ReportUploadStatus.Registered, Assert.Single(uploadResponses).Status);
         var report = Assert.Single(await LoadReportsAsync());
         Assert.Equal(@"\..\..\Windows", report.FacilityName);
         Assert.Equal(
@@ -103,11 +103,11 @@ public sealed class ReportUploadEndpointsTests : IDisposable
     [Fact]
     public async Task 連番の無いファイルと連番1のファイルはどちらもRegisteredになる()
     {
-        var results = await UploadAsync(
+        var uploadResponses = await UploadAsync(
             ("作業報告書_A病院_20261216.docx", ContentOf("A")),
             ("作業報告書_A病院_20261216-1.docx", ContentOf("B")));
 
-        Assert.All(results, result => Assert.Equal(ReportUploadStatus.Registered, result.Status));
+        Assert.All(uploadResponses, uploadResponse => Assert.Equal(ReportUploadStatus.Registered, uploadResponse.Status));
         Assert.Equal(2, (await LoadReportsAsync()).Count);
     }
 
@@ -143,12 +143,12 @@ public sealed class ReportUploadEndpointsTests : IDisposable
         var first = Assert.Single(await UploadAsync((ValidFileName, firstContent)));
 
         // 拡張子の大文字・小文字だけが違う名前。同じ報告書を指すが、元のファイル名が書き換わっていないかを見分けられる
-        var results = await UploadAsync(("作業報告書_A病院_20261216.DOCX", ContentOf("2回目")));
+        var uploadResponses = await UploadAsync(("作業報告書_A病院_20261216.DOCX", ContentOf("2回目")));
 
-        var result = Assert.Single(results);
-        Assert.Equal(ReportUploadStatus.Duplicate, result.Status);
-        Assert.Equal(first.ReportId, result.ReportId);
-        Assert.Null(result.Error);
+        var uploadResponse = Assert.Single(uploadResponses);
+        Assert.Equal(ReportUploadStatus.Duplicate, uploadResponse.Status);
+        Assert.Equal(first.ReportId, uploadResponse.ReportId);
+        Assert.Null(uploadResponse.Error);
         var report = Assert.Single(await LoadReportsAsync());
         Assert.Equal(ValidFileName, report.OriginalFileName);
         Assert.Equal([report.StoredFileName], ListStoredFileNames());
@@ -160,25 +160,25 @@ public sealed class ReportUploadEndpointsTests : IDisposable
     {
         var first = Assert.Single(await UploadAsync(("作業報告書_A病院_20261216.docx", ContentOf("A"))));
 
-        var results = await UploadAsync(("作業報告書_Ａ病院_20261216.docx", ContentOf("B")));
+        var uploadResponses = await UploadAsync(("作業報告書_Ａ病院_20261216.docx", ContentOf("B")));
 
-        var result = Assert.Single(results);
-        Assert.Equal(ReportUploadStatus.Duplicate, result.Status);
-        Assert.Equal(first.ReportId, result.ReportId);
+        var uploadResponse = Assert.Single(uploadResponses);
+        Assert.Equal(ReportUploadStatus.Duplicate, uploadResponse.Status);
+        Assert.Equal(first.ReportId, uploadResponse.ReportId);
     }
 
     // 同じ名前にしているのは、別のフォルダから同じ名前のファイルを選んだ場面。ファイル名で結果を組にしていると片方の結果が消える
     [Fact]
-    public async Task 一回の送信に同じ報告書のファイルが2つあると前をRegistered後ろを前のIDのDuplicateにする()
+    public async Task 同じ報告書のファイルを1回の送信に2つ入れると前をRegistered後ろを前のIDのDuplicateにする()
     {
         var firstContent = ContentOf("前");
 
-        var results = await UploadAsync((ValidFileName, firstContent), (ValidFileName, ContentOf("後ろ")));
+        var uploadResponses = await UploadAsync((ValidFileName, firstContent), (ValidFileName, ContentOf("後ろ")));
 
-        Assert.Equal(2, results.Count);
-        Assert.Equal(ReportUploadStatus.Registered, results[0].Status);
-        Assert.Equal(ReportUploadStatus.Duplicate, results[1].Status);
-        Assert.Equal(results[0].ReportId, results[1].ReportId);
+        Assert.Equal(2, uploadResponses.Count);
+        Assert.Equal(ReportUploadStatus.Registered, uploadResponses[0].Status);
+        Assert.Equal(ReportUploadStatus.Duplicate, uploadResponses[1].Status);
+        Assert.Equal(uploadResponses[0].ReportId, uploadResponses[1].ReportId);
         var report = Assert.Single(await LoadReportsAsync());
         Assert.Equal([report.StoredFileName], ListStoredFileNames());
         Assert.Equal(firstContent, await ReadStoredFileAsync(report.StoredFileName));
@@ -192,12 +192,12 @@ public sealed class ReportUploadEndpointsTests : IDisposable
     [InlineData("作業報告書_A病院_20261216.txt", FileNameError.InvalidExtension)]
     public async Task 形式違いのファイルはInvalidと理由を返し行もファイルも増えない(string fileName, FileNameError expectedError)
     {
-        var results = await UploadAsync((fileName, ContentOf("A")));
+        var uploadResponses = await UploadAsync((fileName, ContentOf("A")));
 
-        var result = Assert.Single(results);
-        Assert.Equal(ReportUploadStatus.Invalid, result.Status);
-        Assert.Equal(expectedError, result.Error);
-        Assert.Null(result.ReportId);
+        var uploadResponse = Assert.Single(uploadResponses);
+        Assert.Equal(ReportUploadStatus.Invalid, uploadResponse.Status);
+        Assert.Equal(expectedError, uploadResponse.Error);
+        Assert.Null(uploadResponse.ReportId);
         Assert.Empty(await LoadReportsAsync());
         Assert.Empty(ListStoredFileNames());
     }
@@ -209,7 +209,7 @@ public sealed class ReportUploadEndpointsTests : IDisposable
     {
         await UploadAsync(("作業報告書_B病院_20261216.docx", ContentOf("B")));
 
-        var results = await UploadAsync(
+        var uploadResponses = await UploadAsync(
             ("作業報告書_C病院_20261216.docx", ContentOf("C")),
             ("作業報告書_B病院_20261216.docx", ContentOf("B2")),
             ("報告書.docx", ContentOf("X")),
@@ -222,14 +222,14 @@ public sealed class ReportUploadEndpointsTests : IDisposable
                 ("報告書.docx", ReportUploadStatus.Invalid),
                 ("作業報告書_D病院_20261216.docx", ReportUploadStatus.Registered),
             ],
-            results.Select(result => (result.FileName, result.Status)));
+            uploadResponses.Select(uploadResponse => (uploadResponse.FileName, uploadResponse.Status)));
         Assert.Equal(3, (await LoadReportsAsync()).Count);
     }
 
     // ---- 1件の JSON の形 ----
 
     [Fact]
-    public async Task 結果の1件はfileNameとstatusとreportIdとerrorだけを持ちstatusとerrorは文字列になる()
+    public async Task 結果の1件はfileNameとstatusとreportIdとerrorだけを持ちstatusとerrorは文字列でRegisteredのerrorとInvalidのreportIdはnullになる()
     {
         using var content = BuildUploadContent((ValidFileName, ContentOf("A")), ("報告書.docx", ContentOf("X")));
         var response = await client.PostAsync("/api/reports", content);
@@ -273,7 +273,7 @@ public sealed class ReportUploadEndpointsTests : IDisposable
         using var fileDatabaseClient = fileDatabaseFactory.CreateClient();
         const int requestCount = 10;
 
-        var responses = await Task.WhenAll(Enumerable.Range(0, requestCount).Select(async _ =>
+        var uploadResponses = await Task.WhenAll(Enumerable.Range(0, requestCount).Select(async _ =>
         {
             using var content = BuildUploadContent((ValidFileName, ContentOf("A")));
             var response = await fileDatabaseClient.PostAsync("/api/reports", content);
@@ -284,9 +284,9 @@ public sealed class ReportUploadEndpointsTests : IDisposable
         using var scope = fileDatabaseFactory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var report = Assert.Single(await db.Reports.AsNoTracking().ToListAsync());
-        Assert.Single(responses, result => result.Status == ReportUploadStatus.Registered);
-        Assert.Equal(requestCount - 1, responses.Count(result => result.Status == ReportUploadStatus.Duplicate));
-        Assert.All(responses, result => Assert.Equal(report.Id, result.ReportId));
+        Assert.Single(uploadResponses, uploadResponse => uploadResponse.Status == ReportUploadStatus.Registered);
+        Assert.Equal(requestCount - 1, uploadResponses.Count(uploadResponse => uploadResponse.Status == ReportUploadStatus.Duplicate));
+        Assert.All(uploadResponses, uploadResponse => Assert.Equal(report.Id, uploadResponse.ReportId));
         Assert.Equal([report.StoredFileName], Directory.GetFiles(fileDatabaseFactory.ReportFilesDirectory).Select(Path.GetFileName));
     }
 
@@ -417,6 +417,56 @@ public sealed class ReportUploadEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         await AssertUnchangedAsync(seeded);
+    }
+
+    // ==== よそのサイトからの送信 ====
+
+    // 社内の人が開いた外部のページから、ブラウザ経由で送られてくる場面。ブラウザは Sec-Fetch-Site に cross-site を付ける
+    [Fact]
+    public async Task よそのサイトのページから報告書を上げると403をProblemDetailsで返し行もファイルも増えない()
+    {
+        using var content = BuildUploadContent((ValidFileName, ContentOf("A")));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/reports") { Content = content };
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Empty(await LoadReportsAsync());
+        Assert.Empty(ListStoredFileNames());
+    }
+
+    [Fact]
+    public async Task よそのサイトのページから差し替えを送ると403をProblemDetailsで返し行もファイルも変わらない()
+    {
+        var seeded = await SeedReportWithFileAsync();
+        using var content = new MultipartFormDataContent { { new ByteArrayContent(ContentOf("新しい")), "file", ValidFileName } };
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/reports/{seeded.Id}/file") { Content = content };
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        await AssertUnchangedAsync(seeded);
+    }
+
+    // 断りすぎていないことの確かめ。本番（サーバーが画面を配る）でも、開発（Vite が /api を転送する）でも、ブラウザは same-origin を付ける
+    [Theory]
+    [InlineData("same-origin")]
+    [InlineData("same-site")]
+    [InlineData("none")]
+    public async Task 同じサイトや直接の操作からの送信なら報告書を上げられる(string fetchSite)
+    {
+        using var content = BuildUploadContent((ValidFileName, ContentOf("A")));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/reports") { Content = content };
+        request.Headers.Add("Sec-Fetch-Site", fetchSite);
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Single(await LoadReportsAsync());
     }
 
     // ---- 補助 ----

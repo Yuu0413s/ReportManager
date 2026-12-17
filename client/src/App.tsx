@@ -74,14 +74,14 @@ export default function App() {
 		setReportsState(loadingState);
 	}
 
-	function reloadReports() {
+	function reloadReportsAndFacilities() {
 		setReloadKey((currentKey) => currentKey + 1);
 	}
 
 	return (
 		<main className="report-page">
 			<h1 className="report-page__heading">作業報告書の管理</h1>
-			<ReportUploadPanel onReportsChanged={reloadReports} />
+			<ReportUploadPanel onReportsChanged={reloadReportsAndFacilities} />
 			<ReportFilters
 				facilities={facilities}
 				facility={facility}

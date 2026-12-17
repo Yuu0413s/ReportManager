@@ -71,12 +71,13 @@ export type ReportUploadResponse = {
 	error: FileNameError | null;
 };
 
-// 状態コードを持たせるのは、画面が 413（大きすぎる）とそれ以外で、利用者に伝えることを変えるため
+// 状態コードを持たせるのは、画面が 413（大きすぎる）とそれ以外で、利用者に伝えることを変えるため。
+// 利用者に出す文は画面が状態コードから作るので、ここでは作らない
 export class ApiResponseError extends Error {
 	readonly status: number;
 
-	constructor(message: string, status: number) {
-		super(message);
+	constructor(status: number) {
+		super(`API の応答が失敗でした（${status}）`);
 		this.name = "ApiResponseError";
 		this.status = status;
 	}
@@ -96,11 +97,7 @@ export async function uploadReports(
 		body: formData,
 	});
 	if (!response.ok) {
-		const message =
-			response.status === 413
-				? `ファイルが大きすぎます（${response.status}）`
-				: `上げられませんでした（${response.status}）`;
-		throw new ApiResponseError(message, response.status);
+		throw new ApiResponseError(response.status);
 	}
 	return response.json();
 }
@@ -117,10 +114,7 @@ export async function replaceReportFile(
 		body: formData,
 	});
 	if (!response.ok) {
-		throw new ApiResponseError(
-			`置き換えられませんでした（${response.status}）`,
-			response.status,
-		);
+		throw new ApiResponseError(response.status);
 	}
 	return response.json();
 }

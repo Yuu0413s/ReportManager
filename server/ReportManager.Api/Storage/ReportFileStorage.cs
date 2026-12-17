@@ -21,11 +21,17 @@ public sealed class ReportFileStorage
         var storedFileName = $"{Guid.NewGuid():N}.docx";
         var path = Path.Combine(directory, storedFileName);
 
+        // 既定の FileMode.Create にしないのは、万一 GUID が重なったときに、ほかの報告書のファイルを黙って上書きしないため。
+        // 作るのを下の try の外に置くのは、名前が重なって作れなかったとき、catch でそのほかの報告書のファイルを消さないため
+        var fileStream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            // 既定の FileMode.Create にしないのは、万一 GUID が重なったときに、ほかの報告書のファイルを黙って上書きしないため
-            await using var fileStream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            await content.CopyToAsync(fileStream, cancellationToken);
+            // 閉じる（書き残しを書き出す）ところまで try の中に入れる。閉じるときの失敗でも書きかけが残らないようにするためと、
+            // catch に入る前に閉じておくため（Windows は開いたままのファイルを消せない）
+            await using (fileStream)
+            {
+                await content.CopyToAsync(fileStream, cancellationToken);
+            }
         }
         catch
         {

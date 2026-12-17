@@ -21,6 +21,8 @@ public static class ReportEndpoints
 
     private const int MaxReplaceAttempts = 3;
 
+    private const string CrossSite = "cross-site";
+
     // ListReports と ReplaceReportFile で同じ形を返すため、1か所にまとめる。
     // Func ではなく Expression にするのは、EF Core が Select の中身を SQL に変換できるようにするため
     private static readonly Expression<Func<Report, ReportResponse>> ToResponse = report => new ReportResponse(
@@ -45,14 +47,35 @@ public static class ReportEndpoints
 
     private static RouteHandlerBuilder AcceptReportFiles(this RouteHandlerBuilder builder, long maxUploadBytes) =>
         builder
-            // ログインが無く社内ネットワークの中だけで使うので、よそのサイトに悪用される権限がもともと無く、antiforgery の確認は外す。
+            // よそのサイトからの送信は、antiforgery の合言葉ではなく RejectCrossSiteRequestAsync（Sec-Fetch-Site）で断る。
+            // 合言葉を配る API と画面の処理が増えるわりに、2人だけが社内で使う画面には Sec-Fetch-Site で足りるため。
             // 今は antiforgery のサービスを登録していないので付けなくても動くが、あとで AddAntiforgery() を足したとき、
             // ファイルを受け取るこのエンドポイントにだけ確認が自動で付き、アップロードが急に失敗するのを防ぐため明示する
             .DisableAntiforgery()
+            .AddEndpointFilter(RejectCrossSiteRequestAsync)
             // 上限は Kestrel の本文の上限（初期値 30,000,000 バイト）とフォームの読み取りの上限（初期値 128MB）の2か所で効くので、両方をそろえる。
             // Kestrel 全体の上限を上げないのは、ファイルを受け取らないエンドポイントまで大きな送信を受け付けるため
             .WithMetadata(new RequestSizeLimitAttribute(maxUploadBytes))
             .WithFormOptions(multipartBodyLengthLimit: maxUploadBytes);
+
+    // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録されうる。
+    // ファイルを送る形（multipart/form-data）はブラウザが事前の確認をせずに送るので、CORS では止まらない。
+    // Sec-Fetch-Site が無いとき（古いブラウザ・curl など）は通す。ブラウザが付けない送信は、外部のページからの送信ではないため。
+    // フィルターは引数を読み取ったあとに動くので、断るときも本文は受け取り終わっている（一時ファイルは処理のあとで消える）。行とファイルは作らない
+    private static async ValueTask<object?> RejectCrossSiteRequestAsync(
+        EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next)
+    {
+        if (context.HttpContext.Request.Headers["Sec-Fetch-Site"] == CrossSite)
+        {
+            return TypedResults.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: "よそのサイトからの送信は受け付けません",
+                detail: "報告書の管理の画面から操作してください");
+        }
+
+        return await next(context);
+    }
 
     // sort を enum で受けないのは、ASP.NET Core が Enum.TryParse で読み、定義に無い "5" のような数字の文字列も通してしまうため。
     // 画面は正しい値しか送らないので、それ以外の値は画面の不具合として 400 にする
@@ -135,13 +158,13 @@ public static class ReportEndpoints
 
         // 並行に処理せず、送った順に1つずつ処理する。1回の送信に同じ報告書が2つあったとき、決まって前を登録し後ろを重複にするため。
         // 画面は結果を配列の位置で送ったファイルと組にするので、順を変えない（ファイル名で組にすると、同じ名前のファイルの結果が上書きし合う）
-        var results = new List<ReportUploadResponse>(files.Count);
+        var uploadResponses = new List<ReportUploadResponse>(files.Count);
         foreach (var file in files)
         {
-            results.Add(await RegisterReportAsync(file, db, storage, timeProvider, cancellationToken));
+            uploadResponses.Add(await RegisterReportAsync(file, db, storage, timeProvider, cancellationToken));
         }
 
-        return TypedResults.Ok(results);
+        return TypedResults.Ok(uploadResponses);
     }
 
     // 想定外の例外（ディスクがいっぱい・DB のエラーなど）は投げ直し、送信全体を 500 にする。それより前のファイルは登録されたまま残る
@@ -245,9 +268,11 @@ public static class ReportEndpoints
             var report = await db.Reports.AsNoTracking().SingleOrDefaultAsync(target => target.Id == id, cancellationToken);
             if (report is null)
             {
-                return ReportNotFound(id);
+                return BuildReportNotFoundProblem(id);
             }
 
+            // 下の2つの確認はやり直しても答えが変わらないが、ループの外に出さない。
+            // 無い ID には形式違いより先に 404 を返すためと、比べる相手の行を読んでから判定するため
             if (parseResult is FileNameParseResult.Invalid invalid)
             {
                 return TypedResults.Problem(
@@ -311,14 +336,14 @@ public static class ReportEndpoints
                 .Where(target => target.Id == id)
                 .Select(ToResponse)
                 .SingleOrDefaultAsync(cancellationToken);
-            return replacedReport is null ? ReportNotFound(id) : TypedResults.Ok(replacedReport);
+            return replacedReport is null ? BuildReportNotFoundProblem(id) : TypedResults.Ok(replacedReport);
         }
 
         throw new InvalidOperationException(
             $"報告書 {id} のファイルを {MaxReplaceAttempts} 回続けて差し替えられませんでした。ほかの差し替えと重なり続けています。");
     }
 
-    private static ProblemHttpResult ReportNotFound(int id) =>
+    private static ProblemHttpResult BuildReportNotFoundProblem(int id) =>
         TypedResults.Problem(
             statusCode: StatusCodes.Status404NotFound,
             title: "報告書が見つかりません",

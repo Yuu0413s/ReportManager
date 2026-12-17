@@ -141,7 +141,7 @@ protected override void OnModelCreating(ModelBuilder modelBuilder)
 
 - SQLite は `varchar(5000)` のような長さの指定を守らない。そのため、5000文字の上限は CHECK 制約で守る
 - `DateOnly` を SQLite の TEXT に保存する対応は、最近の EF Core にある（どのバージョンからかは不確か。環境構築のときに確かめる）
-- 日本時間の求め方は、Windows と Mac でタイムゾーンの名前が違う場合がある。開発（Mac）と本番（Windows）の両方で同じ時刻になるかを、テストで確かめる
+- 日本時間の求め方は、Windows と Mac でタイムゾーンの名前が違う場合がある。#4 で、タイムゾーンの名前を使わず UTC に 9 時間を足す方法にした（日本には夏時間が無いので、どちらでも同じ時刻になる。`server/ReportManager.Api/JapanTime.cs`）
 - CHECK 制約の名前（`CK_Reports_...`）は、EF Core でよく使われる形にした。壁打ちで確認していない Claude の判断
 
 ---

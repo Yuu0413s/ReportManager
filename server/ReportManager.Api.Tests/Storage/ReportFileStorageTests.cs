@@ -47,7 +47,7 @@ public sealed class ReportFileStorageTests : IDisposable
     }
 
     [Fact]
-    public async Task 二回保存すると別々の名前になりファイルが2つできる()
+    public async Task ファイルを2回保存すると別々の名前になりファイルが2つできる()
     {
         var firstName = await storage.SaveAsync(new MemoryStream([1]), CancellationToken.None);
         var secondName = await storage.SaveAsync(new MemoryStream([2]), CancellationToken.None);
