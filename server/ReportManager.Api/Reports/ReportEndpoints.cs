@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json;
 
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -20,6 +21,11 @@ public static class ReportEndpoints
     private const int SqliteConstraintUnique = 2067;
 
     private const int MaxReplaceAttempts = 3;
+
+    // 差し替え（MaxReplaceAttempts）と別の定数にするのは、回数を別々に変えられるようにするため
+    private const int MaxUpdateAttempts = 3;
+
+    private const string InvalidUpdateRequestTitle = "送られた内容が正しくありません";
 
     // フォームの読み取りの件数の上限（初期値 1024）はファイルの数にも効き、超えると 1 件も登録せずに 400 になる。
     // 既定に任せず値を明示し、画面（ReportUploadPanel.tsx の maxFilesPerUpload）と同じ値にして、送る前に画面で知らせる
@@ -44,6 +50,8 @@ public static class ReportEndpoints
         endpoints.MapGet("/api/facilities", ListFacilities);
         endpoints.MapPost("/api/reports", UploadReports).AcceptReportFiles(maxUploadBytes);
         endpoints.MapPut("/api/reports/{id:int}/file", ReplaceReportFile).AcceptReportFiles(maxUploadBytes);
+        // ファイルを受け取らないので、AcceptReportFiles（上限・antiforgery の設定）は付けず、Origin の確認だけを付ける
+        endpoints.MapPatch("/api/reports/{id:int}", UpdateReport).AddEndpointFilter(RejectCrossOriginRequestAsync);
         return endpoints;
     }
 
@@ -64,10 +72,11 @@ public static class ReportEndpoints
     // ファイルを送る形（multipart/form-data）はブラウザが事前の確認をせずに送るので、CORS では止まらない。
     // Sec-Fetch-Site で判定しないのは、ブラウザが HTTPS か localhost あての送信にしか付けず、社内の http の配置では
     // 外部のページからの送信にも付かないため（https://w3c.github.io/webappsec-fetch-metadata/ ）。
-    // Origin はブラウザが POST・PUT に http でも必ず付け、ページのスクリプトからは消せない。
+    // Origin はブラウザが POST・PUT・PATCH に http でも必ず付け、ページのスクリプトからは消せない。
     // "null"（外部のページが送り元を隠したとき）も断る。Origin が無い送信（curl など、ブラウザ以外）は通す。
     // scheme は比べず、ホストとポートだけを比べる。前に HTTPS を終える中継サーバーを置いたとき、自分の画面からの送信まで断らないため。
-    // フィルターは引数を読み取ったあとに動くので、断るときも本文は受け取り終わっている（一時ファイルは処理のあとで消える）。行とファイルは作らない
+    // ファイルを送るエンドポイントでは、フィルターは引数（ファイル）を読み取ったあとに動くので、断るときも本文は受け取り終わっている
+    // （一時ファイルは処理のあとで消える）。どのエンドポイントでも、断るときは行もファイルも作らず、変えない
     private static async ValueTask<object?> RejectCrossOriginRequestAsync(
         EndpointFilterInvocationContext context,
         EndpointFilterDelegate next)
@@ -355,6 +364,125 @@ public static class ReportEndpoints
         throw new InvalidOperationException(
             $"報告書 {id} のファイルを {MaxReplaceAttempts} 回続けて差し替えられませんでした。ほかの差し替えと重なり続けています。");
     }
+
+    // 指示・備考・金額・至急・請求済みのうち、送られた項目だけを変える。ファイルと元のファイル名は変えない
+    private static async Task<Results<Ok<ReportResponse>, ProblemHttpResult>> UpdateReport(
+        int id,
+        // 本文を引数の型で受けないのは、「送られていない」と「null」を見分け、読めない本文も ProblemDetails の 400 にするため（ReportUpdateRequestParser）
+        HttpRequest request,
+        AppDbContext db,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        var parseResult = await ReadUpdateRequestAsync(request, cancellationToken);
+
+        // 読んでから書くまでの間にもう1人が値を変えていたら、読み直して判定からやり直す。
+        // 先に読んだ値で判定したまま書くと、もう1人が指示を請求なしに変えた行へ、見積書なしで判定した金額を書き込み、
+        // 「請求なしなのに金額がある」行ができる（組み合わせの決まりは CHECK 制約では守っていない。docs/conventions/db.md）
+        for (var attempt = 1; attempt <= MaxUpdateAttempts; attempt++)
+        {
+            // AsNoTracking にするのは、やり直すたびに DB の今の値を読むため（ReplaceReportFile と同じ理由）
+            var report = await db.Reports.AsNoTracking().SingleOrDefaultAsync(target => target.Id == id, cancellationToken);
+            if (report is null)
+            {
+                return BuildReportNotFoundProblem(id);
+            }
+
+            // 本文の誤りはやり直しても変わらないが、ループの外に出さない。無い ID には本文の誤りより先に 404 を返すため（ReplaceReportFile と同じ順）
+            if (parseResult is ReportUpdateRequestParseResult.Invalid invalid)
+            {
+                return BuildInvalidUpdateRequestProblem(invalid.Detail);
+            }
+            var updateRequest = ((ReportUpdateRequestParseResult.Parsed)parseResult).Request;
+
+            var current = new ReportBillingFields(report.BillingInstruction, report.Note, report.Amount, report.IsUrgent, report.IsBilled);
+            var updateResult = ReportService.ApplyUpdate(current, updateRequest);
+            if (updateResult is ReportUpdateResult.Rejected rejected)
+            {
+                return BuildInvalidUpdateRequestProblem(DescribeUpdateError(rejected.Error));
+            }
+            var updated = ((ReportUpdateResult.Updated)updateResult).Fields;
+
+            // 条件を指示だけでなく5項目すべてにするのは、5項目すべてを書き込むため。指示だけを条件にすると、
+            // もう1人が同時に変えた至急などを、こちらが読んだ古い値で上書きする。
+            // EF Core は null の値との == を IS NULL の SQL にするので、null の項目も「読んだときのまま」として比べられる。
+            // 同時実行トークン（IsConcurrencyToken）を使わないのは、モデルが変わってマイグレーションが要るため
+            var now = JapanTime.Now(timeProvider);
+            var updatedCount = await db.Reports
+                .Where(target => target.Id == id
+                    && target.BillingInstruction == report.BillingInstruction
+                    && target.Note == report.Note
+                    && target.Amount == report.Amount
+                    && target.IsUrgent == report.IsUrgent
+                    && target.IsBilled == report.IsBilled)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(target => target.BillingInstruction, updated.BillingInstruction)
+                        .SetProperty(target => target.Note, updated.Note)
+                        .SetProperty(target => target.Amount, updated.Amount)
+                        .SetProperty(target => target.IsUrgent, updated.IsUrgent)
+                        .SetProperty(target => target.IsBilled, updated.IsBilled)
+                        // 値が変わらない送信でも更新日時は変える。「送った」ことを残す決まりにして、値を比べる処理を持たないため
+                        .SetProperty(target => target.UpdatedAt, now),
+                    cancellationToken);
+            if (updatedCount == 0)
+            {
+                continue;
+            }
+
+            // 画面は返った1件で行を置き換え、サーバーで消した備考・金額を反映する。
+            // updated から作らず DB から読み直すのは ReplaceReportFile と同じ理由
+            var updatedReport = await db.Reports
+                .Where(target => target.Id == id)
+                .Select(ToResponse)
+                .SingleOrDefaultAsync(cancellationToken);
+            return updatedReport is null ? BuildReportNotFoundProblem(id) : TypedResults.Ok(updatedReport);
+        }
+
+        throw new InvalidOperationException(
+            $"報告書 {id} を {MaxUpdateAttempts} 回続けて変えられませんでした。ほかの変更と重なり続けています。");
+    }
+
+    private static async Task<ReportUpdateRequestParseResult> ReadUpdateRequestAsync(
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        // JSON 以外の形（text/plain など）は、ブラウザが事前の確認をせずに送れるので、Origin の確認に加えてここでも断る。
+        // 415 にしないのは、api.md の「入力が間違っているとき 400」にそろえるため
+        if (!request.HasJsonContentType())
+        {
+            return new ReportUpdateRequestParseResult.Invalid("Content-Type を application/json にして送ってください");
+        }
+
+        try
+        {
+            // 同じ項目名が2回あると、どちらの値で判定したかがライブラリの決め方しだいになるので断る。既定値に任せず明示する
+            using var document = await JsonDocument.ParseAsync(
+                request.Body,
+                new JsonDocumentOptions { AllowDuplicateProperties = false },
+                cancellationToken);
+            return ReportUpdateRequestParser.Parse(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return new ReportUpdateRequestParseResult.Invalid("本文を JSON として読めません。同じ項目名を2回送っていないかも確かめてください");
+        }
+    }
+
+    private static string DescribeUpdateError(ReportUpdateError error) => error switch
+    {
+        ReportUpdateError.NoteNotAllowed => "備考は、指示が見積書ありか見積書なしのときだけ入れられます",
+        ReportUpdateError.NoteTooLong => $"備考は {ReportService.MaxNoteLength} 文字までにしてください",
+        ReportUpdateError.NegativeAmount => "金額は 0 以上にしてください",
+        ReportUpdateError.AmountNotAllowed => "金額は、指示が見積書なしのときだけ入れられます",
+        _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+    };
+
+    private static ProblemHttpResult BuildInvalidUpdateRequestProblem(string detail) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: InvalidUpdateRequestTitle,
+            detail: detail);
 
     private static ProblemHttpResult BuildReportNotFoundProblem(int id) =>
         TypedResults.Problem(

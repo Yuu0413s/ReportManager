@@ -9,6 +9,10 @@
 	--color-background: #ffffff;
 	/* 置き換えの確認の後ろの幕。文字の色 #222 を透かして使い、新しい色を増やさない */
 	--color-backdrop: rgba(34, 34, 34, 0.4);
+	/* 至急の行。背景だけだと薄くて見落とすので、左端に濃い赤の線も引く（色の見分けにくい人にも位置で分かる）。
+	   文字は --color-text のまま読める薄さにする */
+	--color-urgent: #b91c1c;
+	--color-urgent-background: #fde8e8;
 
 	/* Web フォントを読み込まないのは、社内のネットワークから外のサーバーに届くか分からないため。
 	   BIZ UDPGothic は Windows 10/11 に最初から入っている */
@@ -37,8 +41,13 @@
 
 	/* 長いファイル名でも1〜2行に収まる幅 */
 	--dialog-width: 480px;
+	/* 5000文字までの備考を書くので、置き換えの確認より広くする */
+	--note-dialog-width: 640px;
+	/* 最大の 2,147,483,647 が収まる幅 */
+	--amount-input-width: 10em;
 
 	--border-width: 1px;
+	--urgent-line-width: 4px;
 	--focus-ring-width: 2px;
 	--focus-ring-offset: 1px;
 }
@@ -85,7 +94,9 @@ body {
 	font-size: var(--font-size-table);
 }
 
-.report-filters__select {
+.report-filters__select,
+.report-table__select,
+.report-table__amount-input {
 	padding: var(--space-4) var(--space-8);
 	border: var(--border-width) solid var(--color-line);
 	border-radius: var(--radius);
@@ -112,7 +123,8 @@ body {
 	padding: var(--space-8) var(--space-12);
 	border-bottom: var(--border-width) solid var(--color-line);
 	text-align: left;
-	vertical-align: top;
+	/* 入力欄と文字が同じ行に並ぶので、中央にそろえて高さを合わせる */
+	vertical-align: middle;
 }
 
 .report-table th {
@@ -137,6 +149,66 @@ td.report-table__amount {
 /* 手を付けていない報告書に気づけるよう、未選択だけ強調色にする */
 .report-table__unselected {
 	color: var(--color-accent);
+}
+
+/* 色は .report-table td の線より強くするため、tr・td を付けて書く */
+tr.report-table__row--urgent td {
+	background: var(--color-urgent-background);
+}
+
+tr.report-table__row--urgent td:first-child {
+	box-shadow: inset var(--urgent-line-width) 0 0 var(--color-urgent);
+}
+
+.report-table__amount-input {
+	width: var(--amount-input-width);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
+.report-table__note {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-8);
+}
+
+/* 一覧の中で目立ちすぎないよう、主なボタン（藍色の塗り）にはしない */
+.report-table__edit-button {
+	padding: var(--space-4) var(--space-8);
+	border: var(--border-width) solid var(--color-line);
+	border-radius: var(--radius);
+	background: var(--color-background);
+	color: var(--color-text);
+	font: inherit;
+	font-size: var(--font-size-table);
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.report-table__checkbox {
+	accent-color: var(--color-accent);
+}
+
+.report-table__select:focus-visible,
+.report-table__amount-input:focus-visible,
+.report-table__edit-button:focus-visible,
+.report-table__checkbox:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-accent);
+	outline-offset: var(--focus-ring-offset);
+}
+
+/* 保存中の行は押せない。押せない理由がその行だけだと分かるよう、ブラウザの disabled の見た目に任せ、矢印だけ変える */
+.report-table__select:disabled,
+.report-table__amount-input:disabled,
+.report-table__edit-button:disabled,
+.report-table__checkbox:disabled {
+	cursor: not-allowed;
+}
+
+/* 赤は至急の意味に取っておくので、エラーは普通の文字で出す（アップロードの失敗と同じ） */
+.report-save-error {
+	margin: 0 0 var(--space-12);
+	font-size: var(--font-size-table);
 }
 
 /* ---- 読み込み中・0件・失敗のメッセージ ---- */
@@ -248,7 +320,8 @@ td.report-table__amount {
 	margin-top: var(--space-24);
 }
 
-.replace-dialog__button {
+.replace-dialog__button,
+.note-dialog__button {
 	padding: var(--space-8) var(--space-16);
 	border: var(--border-width) solid var(--color-line);
 	border-radius: var(--radius);
@@ -259,13 +332,95 @@ td.report-table__amount {
 	cursor: pointer;
 }
 
-.replace-dialog__button--primary {
+.replace-dialog__button--primary,
+.note-dialog__button--primary {
 	border-color: var(--color-accent);
 	background: var(--color-accent);
 	color: var(--color-background);
 }
 
-.replace-dialog__button:focus-visible {
+.replace-dialog__button:focus-visible,
+.note-dialog__button:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-accent);
 	outline-offset: var(--focus-ring-offset);
+}
+
+/* ---- 備考の編集 ---- */
+
+/* 枠・幕・ボタンは置き換えの確認と同じにする */
+.note-dialog {
+	width: var(--note-dialog-width);
+	max-width: calc(100% - var(--space-32));
+	padding: var(--space-24);
+	border: var(--border-width) solid var(--color-line);
+	border-radius: var(--radius);
+	background: var(--color-background);
+	color: var(--color-text);
+}
+
+.note-dialog::backdrop {
+	background: var(--color-backdrop);
+}
+
+.note-dialog__heading {
+	margin: 0 0 var(--space-16);
+	font-size: var(--font-size-body);
+	font-weight: var(--font-weight-bold);
+	line-height: var(--line-height-heading);
+	overflow-wrap: anywhere;
+}
+
+.note-dialog__textarea {
+	display: block;
+	width: 100%;
+	padding: var(--space-8);
+	border: var(--border-width) solid var(--color-line);
+	border-radius: var(--radius);
+	background: var(--color-background);
+	color: var(--color-text);
+	font: inherit;
+	line-height: var(--line-height-body);
+	resize: vertical;
+}
+
+.note-dialog__textarea:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-accent);
+	outline-offset: var(--focus-ring-offset);
+}
+
+.note-dialog__counter {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-8);
+	margin: var(--space-4) 0 0;
+	color: var(--color-text-sub);
+	font-size: var(--font-size-small);
+	font-variant-numeric: tabular-nums;
+}
+
+/* 赤は至急の意味に取っておくので、超えたことは太さと文で知らせる */
+.note-dialog__counter--over {
+	color: var(--color-text);
+	font-weight: var(--font-weight-bold);
+}
+
+.note-dialog__error {
+	margin: var(--space-16) 0 0;
+	font-size: var(--font-size-table);
+}
+
+.note-dialog__buttons {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-8);
+	margin-top: var(--space-24);
+}
+
+/* 色を自分で付けたボタンはブラウザの disabled の見た目が出ないので、決めごとの薄い面と薄い文字で押せないことを示す */
+.note-dialog__button:disabled,
+.report-table__edit-button:disabled {
+	border-color: var(--color-line);
+	background: var(--color-surface);
+	color: var(--color-text-sub);
+	cursor: not-allowed;
 }

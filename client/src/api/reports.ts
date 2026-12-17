@@ -118,3 +118,30 @@ export async function replaceReportFile(
 	}
 	return response.json();
 }
+
+// サーバーの ReportManager.Api/Reports/ReportUpdateRequestParser.cs が受け付ける項目。
+// 入れなかった項目は「変えない」、null は「消す」。至急・請求済みには「消す」が無い
+export type ReportUpdateRequest = {
+	billingInstruction?: BillingInstruction | null;
+	note?: string | null;
+	amount?: number | null;
+	isUrgent?: boolean;
+	isBilled?: boolean;
+};
+
+// 返るのは変えたあとの1件。指示を変えたときにサーバーが消した備考・金額も反映されている。
+// サーバーに届かないときの fetch の例外（TypeError）は包まずにそのまま出す。呼ぶ側が状態コードの有無で文を分けるため
+export async function updateReport(
+	reportId: number,
+	changes: ReportUpdateRequest,
+): Promise<ReportResponse> {
+	const response = await fetch(`/api/reports/${reportId}`, {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(changes),
+	});
+	if (!response.ok) {
+		throw new ApiResponseError(response.status);
+	}
+	return response.json();
+}
