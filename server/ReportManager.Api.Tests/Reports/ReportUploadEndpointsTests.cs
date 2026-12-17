@@ -263,6 +263,30 @@ public sealed class ReportUploadEndpointsTests : IDisposable
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
     }
 
+    // 1回に送れる件数の上限は、画面（ReportUploadPanel.tsx の maxFilesPerUpload）と同じ 1024。
+    // 上限の値を変えたら落ちるよう、定数を使わずに数字で書く
+    [Fact]
+    public async Task ファイルを1回に1024個送るとすべてRegisteredになる()
+    {
+        var uploadResponses = await UploadAsync(BuildNumberedFiles(1024));
+
+        Assert.Equal(1024, uploadResponses.Count);
+        Assert.All(uploadResponses, uploadResponse => Assert.Equal(ReportUploadStatus.Registered, uploadResponse.Status));
+    }
+
+    [Fact]
+    public async Task ファイルを1回に1025個送ると400をProblemDetailsで返し行もファイルも増えない()
+    {
+        using var content = BuildUploadContent(BuildNumberedFiles(1025));
+
+        var response = await client.PostAsync("/api/reports", content);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Empty(await LoadReportsAsync());
+        Assert.Empty(ListStoredFileNames());
+    }
+
     // ---- 同時に送ったとき ----
 
     // このテストだけファイルの SQLite を使う。メモリ上の SQLite は1本の接続を使い回すので、同時に届いた処理を本番と同じ形で確かめられないため
@@ -485,6 +509,12 @@ public sealed class ReportUploadEndpointsTests : IDisposable
         }
         return content;
     }
+
+    // 連番だけが違う、すべて別の報告書になるファイルを作る
+    private static (string FileName, byte[] Content)[] BuildNumberedFiles(int count) =>
+        Enumerable.Range(1, count)
+            .Select(sequenceNumber => ($"作業報告書_A病院_20261216-{sequenceNumber}.docx", ContentOf(sequenceNumber.ToString())))
+            .ToArray();
 
     private async Task<List<ReportUploadResponse>> UploadAsync(params (string FileName, byte[] Content)[] files)
     {

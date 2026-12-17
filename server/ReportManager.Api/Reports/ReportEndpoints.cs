@@ -21,6 +21,10 @@ public static class ReportEndpoints
 
     private const int MaxReplaceAttempts = 3;
 
+    // フォームの読み取りの件数の上限（初期値 1024）はファイルの数にも効き、超えると 1 件も登録せずに 400 になる。
+    // 既定に任せず値を明示し、画面（ReportUploadPanel.tsx の maxFilesPerUpload）と同じ値にして、送る前に画面で知らせる
+    private const int MaxFilesPerUpload = 1024;
+
     // ListReports と ReplaceReportFile で同じ形を返すため、1か所にまとめる。
     // Func ではなく Expression にするのは、EF Core が Select の中身を SQL に変換できるようにするため
     private static readonly Expression<Func<Report, ReportResponse>> ToResponse = report => new ReportResponse(
@@ -54,7 +58,7 @@ public static class ReportEndpoints
             // 上限は Kestrel の本文の上限（初期値 30,000,000 バイト）とフォームの読み取りの上限（初期値 128MB）の2か所で効くので、両方をそろえる。
             // Kestrel 全体の上限を上げないのは、ファイルを受け取らないエンドポイントまで大きな送信を受け付けるため
             .WithMetadata(new RequestSizeLimitAttribute(maxUploadBytes))
-            .WithFormOptions(multipartBodyLengthLimit: maxUploadBytes);
+            .WithFormOptions(multipartBodyLengthLimit: maxUploadBytes, valueCountLimit: MaxFilesPerUpload);
 
     // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録されうる。
     // ファイルを送る形（multipart/form-data）はブラウザが事前の確認をせずに送るので、CORS では止まらない。

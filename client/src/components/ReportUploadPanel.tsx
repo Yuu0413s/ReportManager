@@ -22,6 +22,10 @@ const fileNameErrorMessages: Record<FileNameError, string> = {
 
 const payloadTooLargeStatus = 413;
 
+// サーバーがフォームを読むときの件数の上限（ReportEndpoints.cs の MaxFilesPerUpload）と同じ値。
+// 超えるとサーバーは理由の分からない 400 で断るので、送る前に数えて知らせる
+const maxFilesPerUpload = 1024;
+
 const checkReportsHint = "登録できたものがあるか、一覧で確かめてください";
 
 type UploadOutcome =
@@ -56,17 +60,25 @@ export function ReportUploadPanel({
 	const awaitingIndex = rows.findIndex(
 		(row) => row.outcome.kind === "awaitingReplace",
 	);
-	const awaitingRow = awaitingIndex >= 0 ? rows[awaitingIndex] : undefined;
-	const isConfirming = rows.some(
-		(row) =>
-			row.outcome.kind === "awaitingReplace" ||
-			row.outcome.kind === "replacing",
-	);
+	const isReplacing = rows.some((row) => row.outcome.kind === "replacing");
+	// 置き換えが終わるまで次を聞かない。同じ報告書を指すファイルが2つあると、2つの置き換えが同時に走り、
+	// あとに答えたほうではなく、サーバーであとに終わったほうが残ってしまうため
+	const awaitingRow =
+		awaitingIndex >= 0 && !isReplacing ? rows[awaitingIndex] : undefined;
+	const isConfirming =
+		isReplacing || rows.some((row) => row.outcome.kind === "awaitingReplace");
 	// 確認の途中で新しく上げられると、前の送信の「置き換えますか？」と新しい送信の結果が混ざるので、確認が終わるまで受け付けない
 	const isBusy = isUploading || isConfirming;
 
 	async function uploadFiles(files: File[]) {
 		if (files.length === 0 || isBusy) {
+			return;
+		}
+		if (files.length > maxFilesPerUpload) {
+			setRows([]);
+			setSendErrorMessage(
+				`1回に上げられるのは ${maxFilesPerUpload} 件までです（${files.length} 件選ばれています）。分けて上げてください`,
+			);
 			return;
 		}
 
