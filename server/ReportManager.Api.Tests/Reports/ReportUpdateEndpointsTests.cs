@@ -182,6 +182,7 @@ public sealed class ReportUpdateEndpointsTests : IDisposable
     // 対になっていないサロゲートは JSON としては読めるが、文字列として取り出すときに例外になる。500 にせず 400 で断る
     [Theory]
     [InlineData("""{"billingInstruction": "\ud800"}""")] // 指示の値
+    [InlineData("""{"note": "\ud800"}""")] // 備考の値（見積書なしの行なので、読めれば入る項目）
     [InlineData("""{"\ud800": true}""")] // 項目名
     public async Task 対になっていないサロゲートを含む本文を送ると400をProblemDetailsで返し行は変わらない(string body)
     {

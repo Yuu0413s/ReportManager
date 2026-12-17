@@ -171,12 +171,6 @@ public class ReportUpdateRequestParserTests
         Assert.IsType<ReportUpdateRequestParseResult.Invalid>(Parse($$"""{"note": {{json}}}"""));
     }
 
-    [Fact]
-    public void 備考が対になっていないサロゲートを含むとInvalid()
-    {
-        Assert.IsType<ReportUpdateRequestParseResult.Invalid>(Parse("""{"note": "\ud800"}"""));
-    }
-
     [Theory]
     [InlineData("[]")]
     [InlineData("[{\"isUrgent\": true}]")]

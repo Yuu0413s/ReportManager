@@ -123,16 +123,9 @@ public static class ReportUpdateRequestParser
             return false;
         }
 
-        try
-        {
-            note = value.GetString();
-            return true;
-        }
-        catch (InvalidOperationException)
-        {
-            // "\ud800" のような対になっていないサロゲートは、文字列として取り出せない
-            return false;
-        }
+        // "\ud800" のような対になっていないサロゲートの例外は、ここでは捕まえず ReportEndpoints.ParseUpdateRequest の1か所で捕まえる
+        note = value.GetString();
+        return true;
     }
 
     private static bool TryReadAmount(JsonElement value, out int? amount)
