@@ -421,13 +421,18 @@ public sealed class ReportUploadEndpointsTests : IDisposable
 
     // ==== よそのサイトからの送信 ====
 
-    // 社内の人が開いた外部のページから、ブラウザ経由で送られてくる場面。ブラウザは Sec-Fetch-Site に cross-site を付ける
-    [Fact]
-    public async Task よそのサイトのページから報告書を上げると403をProblemDetailsで返し行もファイルも増えない()
+    // 社内の人が開いた外部のページから、ブラウザ経由で送られてくる場面。
+    // ブラウザは POST・PUT に、http でも送り元のページの Origin を必ず付け、ページのスクリプトからは消せない。
+    // テストのクライアントは http://localhost に送るので、自分の画面からの送信の Origin は http://localhost になる
+    [Theory]
+    [InlineData("http://evil.example")] // 別のサイト
+    [InlineData("http://localhost:5173")] // ホストは同じでもポートが違う（同じサーバーで動く別のアプリ）
+    [InlineData("null")] // 外部のページが、送り元を隠して送ったとき
+    public async Task 自分の画面以外のOriginから報告書を上げると403をProblemDetailsで返し行もファイルも増えない(string origin)
     {
         using var content = BuildUploadContent((ValidFileName, ContentOf("A")));
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/reports") { Content = content };
-        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        request.Headers.Add("Origin", origin);
 
         var response = await client.SendAsync(request);
 
@@ -438,12 +443,12 @@ public sealed class ReportUploadEndpointsTests : IDisposable
     }
 
     [Fact]
-    public async Task よそのサイトのページから差し替えを送ると403をProblemDetailsで返し行もファイルも変わらない()
+    public async Task 自分の画面以外のOriginから差し替えを送ると403をProblemDetailsで返し行もファイルも変わらない()
     {
         var seeded = await SeedReportWithFileAsync();
         using var content = new MultipartFormDataContent { { new ByteArrayContent(ContentOf("新しい")), "file", ValidFileName } };
         using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/reports/{seeded.Id}/file") { Content = content };
-        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        request.Headers.Add("Origin", "http://evil.example");
 
         var response = await client.SendAsync(request);
 
@@ -452,16 +457,13 @@ public sealed class ReportUploadEndpointsTests : IDisposable
         await AssertUnchangedAsync(seeded);
     }
 
-    // 断りすぎていないことの確かめ。本番（サーバーが画面を配る）でも、開発（Vite が /api を転送する）でも、ブラウザは same-origin を付ける
-    [Theory]
-    [InlineData("same-origin")]
-    [InlineData("same-site")]
-    [InlineData("none")]
-    public async Task 同じサイトや直接の操作からの送信なら報告書を上げられる(string fetchSite)
+    // 断りすぎていないことの確かめ。Origin が無い送信（curl など、ブラウザ以外）は、ほかのテストがすべて通している
+    [Fact]
+    public async Task 自分の画面と同じOriginからなら報告書を上げられる()
     {
         using var content = BuildUploadContent((ValidFileName, ContentOf("A")));
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/reports") { Content = content };
-        request.Headers.Add("Sec-Fetch-Site", fetchSite);
+        request.Headers.Add("Origin", "http://localhost");
 
         var response = await client.SendAsync(request);
 

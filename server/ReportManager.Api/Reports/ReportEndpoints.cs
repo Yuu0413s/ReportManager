@@ -21,8 +21,6 @@ public static class ReportEndpoints
 
     private const int MaxReplaceAttempts = 3;
 
-    private const string CrossSite = "cross-site";
-
     // ListReports と ReplaceReportFile で同じ形を返すため、1か所にまとめる。
     // Func ではなく Expression にするのは、EF Core が Select の中身を SQL に変換できるようにするため
     private static readonly Expression<Func<Report, ReportResponse>> ToResponse = report => new ReportResponse(
@@ -47,12 +45,12 @@ public static class ReportEndpoints
 
     private static RouteHandlerBuilder AcceptReportFiles(this RouteHandlerBuilder builder, long maxUploadBytes) =>
         builder
-            // よそのサイトからの送信は、antiforgery の合言葉ではなく RejectCrossSiteRequestAsync（Sec-Fetch-Site）で断る。
-            // 合言葉を配る API と画面の処理が増えるわりに、2人だけが社内で使う画面には Sec-Fetch-Site で足りるため。
+            // よそのサイトからの送信は、antiforgery の合言葉ではなく RejectCrossOriginRequestAsync（Origin）で断る。
+            // 合言葉を配る API と画面の処理が増えるわりに、2人だけが社内で使う画面には Origin の確かめで足りるため。
             // 今は antiforgery のサービスを登録していないので付けなくても動くが、あとで AddAntiforgery() を足したとき、
             // ファイルを受け取るこのエンドポイントにだけ確認が自動で付き、アップロードが急に失敗するのを防ぐため明示する
             .DisableAntiforgery()
-            .AddEndpointFilter(RejectCrossSiteRequestAsync)
+            .AddEndpointFilter(RejectCrossOriginRequestAsync)
             // 上限は Kestrel の本文の上限（初期値 30,000,000 バイト）とフォームの読み取りの上限（初期値 128MB）の2か所で効くので、両方をそろえる。
             // Kestrel 全体の上限を上げないのは、ファイルを受け取らないエンドポイントまで大きな送信を受け付けるため
             .WithMetadata(new RequestSizeLimitAttribute(maxUploadBytes))
@@ -60,13 +58,19 @@ public static class ReportEndpoints
 
     // ログインが無いので、社内の人が開いた外部のページから、ブラウザ経由で報告書を登録されうる。
     // ファイルを送る形（multipart/form-data）はブラウザが事前の確認をせずに送るので、CORS では止まらない。
-    // Sec-Fetch-Site が無いとき（古いブラウザ・curl など）は通す。ブラウザが付けない送信は、外部のページからの送信ではないため。
+    // Sec-Fetch-Site で判定しないのは、ブラウザが HTTPS か localhost あての送信にしか付けず、社内の http の配置では
+    // 外部のページからの送信にも付かないため（https://w3c.github.io/webappsec-fetch-metadata/ ）。
+    // Origin はブラウザが POST・PUT に http でも必ず付け、ページのスクリプトからは消せない。
+    // "null"（外部のページが送り元を隠したとき）も断る。Origin が無い送信（curl など、ブラウザ以外）は通す。
+    // scheme は比べず、ホストとポートだけを比べる。前に HTTPS を終える中継サーバーを置いたとき、自分の画面からの送信まで断らないため。
     // フィルターは引数を読み取ったあとに動くので、断るときも本文は受け取り終わっている（一時ファイルは処理のあとで消える）。行とファイルは作らない
-    private static async ValueTask<object?> RejectCrossSiteRequestAsync(
+    private static async ValueTask<object?> RejectCrossOriginRequestAsync(
         EndpointFilterInvocationContext context,
         EndpointFilterDelegate next)
     {
-        if (context.HttpContext.Request.Headers["Sec-Fetch-Site"] == CrossSite)
+        var request = context.HttpContext.Request;
+        var origin = request.Headers.Origin.ToString();
+        if (origin.Length > 0 && !IsSameHostAndPort(origin, request.Host))
         {
             return TypedResults.Problem(
                 statusCode: StatusCodes.Status403Forbidden,
@@ -76,6 +80,11 @@ public static class ReportEndpoints
 
         return await next(context);
     }
+
+    // "null" や、値が2つ並んだ Origin（"a, b"）は URL として読めないので、同じとみなさない
+    private static bool IsSameHostAndPort(string origin, HostString host) =>
+        Uri.TryCreate(origin, UriKind.Absolute, out var originUri)
+        && string.Equals(originUri.Authority, host.Value, StringComparison.OrdinalIgnoreCase);
 
     // sort を enum で受けないのは、ASP.NET Core が Enum.TryParse で読み、定義に無い "5" のような数字の文字列も通してしまうため。
     // 画面は正しい値しか送らないので、それ以外の値は画面の不具合として 400 にする

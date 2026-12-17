@@ -22,6 +22,8 @@ const fileNameErrorMessages: Record<FileNameError, string> = {
 
 const payloadTooLargeStatus = 413;
 
+const checkReportsHint = "登録できたものがあるか、一覧で確かめてください";
+
 type UploadOutcome =
 	| { kind: "registered" }
 	// error が null なのはサーバーの不具合のときだけ（Invalid には必ず理由が入る）
@@ -292,11 +294,11 @@ function toZoneText(isUploading: boolean, isConfirming: boolean): string {
 // 利用者に出す文は、状態コードを見てここで組み立てる（API の関数では作らない）
 function toSendErrorMessage(error: unknown): string {
 	if (!(error instanceof ApiResponseError)) {
-		return "上げられませんでした。登録できたものがあるか、一覧で確かめてください";
+		return `上げられませんでした。${checkReportsHint}`;
 	}
 	// 大きすぎて断られたときは、サーバーは1件も処理していないので、一覧を確かめるよう促さない
 	if (error.status === payloadTooLargeStatus) {
 		return `ファイルが大きすぎます（${error.status}）`;
 	}
-	return `上げられませんでした（${error.status}）。登録できたものがあるか、一覧で確かめてください`;
+	return `上げられませんでした（${error.status}）。${checkReportsHint}`;
 }

@@ -71,8 +71,8 @@ export type ReportUploadResponse = {
 	error: FileNameError | null;
 };
 
-// 状態コードを持たせるのは、画面が 413（大きすぎる）とそれ以外で、利用者に伝えることを変えるため。
-// 利用者に出す文は画面が状態コードから作るので、ここでは作らない
+// 状態コードを持たせるのは、画面が状態コードを見て利用者に出す文を選び（413 は大きすぎる）、文の中にも出すため。
+// 利用者に出す文は画面が作るので、ここでは作らない
 export class ApiResponseError extends Error {
 	readonly status: number;
 
