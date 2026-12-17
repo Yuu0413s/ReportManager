@@ -65,8 +65,7 @@ export function ReportUploadPanel({
 	// あとに答えたほうではなく、サーバーであとに終わったほうが残ってしまうため
 	const awaitingRow =
 		awaitingIndex >= 0 && !isReplacing ? rows[awaitingIndex] : undefined;
-	const isConfirming =
-		isReplacing || rows.some((row) => row.outcome.kind === "awaitingReplace");
+	const isConfirming = isReplacing || awaitingIndex >= 0;
 	// 確認の途中で新しく上げられると、前の送信の「置き換えますか？」と新しい送信の結果が混ざるので、確認が終わるまで受け付けない
 	const isBusy = isUploading || isConfirming;
 
