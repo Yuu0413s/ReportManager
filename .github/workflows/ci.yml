@@ -31,7 +31,8 @@ jobs:
           package_json_file: client/package.json
       - uses: actions/setup-node@v7
         with:
-          node-version: 26
+          # 26.15.0 以前は JSON.parse の脆弱性（CVE-2026-143945）があるため、修正版以上に限る
+          node-version: ^26.15.1
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
