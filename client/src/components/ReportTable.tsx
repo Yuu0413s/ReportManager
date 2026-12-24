@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
 	BillingInstruction,
 	ReportResponse,
@@ -35,6 +35,7 @@ export function ReportTable({
 	onInvalidAmountEntered,
 	onReportFileOpenRequested,
 	onReportDeleteRequested,
+	onEditingChanged,
 }: {
 	reports: ReportResponse[];
 	savingReportIds: ReadonlySet<number>;
@@ -51,6 +52,8 @@ export function ReportTable({
 		reportLabel: string,
 	) => void;
 	onReportDeleteRequested: (report: ReportResponse) => void;
+	// 備考か金額を書いている間かどうか
+	onEditingChanged: (isEditing: boolean) => void;
 }) {
 	const [editingNoteReportId, setEditingNoteReportId] = useState<number | null>(
 		null,
@@ -64,6 +67,19 @@ export function ReportTable({
 	const deletingConfirmReport = reports.find(
 		(report) => report.id === deletingConfirmReportId,
 	);
+	const [focusedAmountReportId, setFocusedAmountReportId] = useState<
+		number | null
+	>(null);
+	// 真偽だけを持たないのは、行が消えると onBlur が届かないことがあり、自動の取り直しが止まったままになるため。
+	// ポップアップと同じく、その行が今の一覧にあるかも見る
+	const isEditing =
+		editingNoteReport !== undefined ||
+		reports.some((report) => report.id === focusedAmountReportId);
+
+	useEffect(() => {
+		onEditingChanged(isEditing);
+		return () => onEditingChanged(false);
+	}, [isEditing, onEditingChanged]);
 
 	function requestOptimisticSave(
 		report: ReportResponse,
@@ -175,6 +191,12 @@ export function ReportTable({
 												requestOptimisticSave(report, { amount })
 											}
 											onInvalidAmountEntered={onInvalidAmountEntered}
+											onFocused={() => setFocusedAmountReportId(report.id)}
+											onBlurred={() =>
+												setFocusedAmountReportId((currentId) =>
+													currentId === report.id ? null : currentId,
+												)
+											}
 										/>
 									) : (
 										emptyValueLabel

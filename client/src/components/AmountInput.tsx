@@ -18,12 +18,16 @@ export function AmountInput({
 	label,
 	onAmountCommitted,
 	onInvalidAmountEntered,
+	onFocused,
+	onBlurred,
 }: {
 	amount: number | null;
 	isDisabled: boolean;
 	label: string;
 	onAmountCommitted: (amount: number | null) => void;
 	onInvalidAmountEntered: () => void;
+	onFocused: () => void;
+	onBlurred: () => void;
 }) {
 	const [amountText, setAmountText] = useState(() => toAmountText(amount));
 
@@ -52,7 +56,11 @@ export function AmountInput({
 			value={amountText}
 			disabled={isDisabled}
 			onChange={(event) => setAmountText(event.target.value)}
-			onBlur={commitAmount}
+			onFocus={onFocused}
+			onBlur={() => {
+				commitAmount();
+				onBlurred();
+			}}
 			onKeyDown={(event) => {
 				// Enter で直接保存せず入力欄から離す。保存の入口を onBlur の1つにして、Enter と離れたときの2回保存しないため
 				if (event.key === "Enter") {

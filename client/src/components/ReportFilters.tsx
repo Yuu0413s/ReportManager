@@ -7,12 +7,14 @@ export function ReportFilters({
 	facilities,
 	facility,
 	sort,
+	isListStale,
 	onFacilityChanged,
 	onSortChanged,
 }: {
 	facilities: string[];
 	facility: string | null;
 	sort: ReportSortOrder;
+	isListStale: boolean;
 	onFacilityChanged: (facility: string | null) => void;
 	onSortChanged: (sort: ReportSortOrder) => void;
 }) {
@@ -51,6 +53,12 @@ export function ReportFilters({
 					<option value="oldest">作業日が古い順</option>
 				</select>
 			</label>
+			{/* 表の上に行を足して出さないのは、操作と関係のない時点で表が下にずれ、隣の行を押し間違えるため */}
+			{isListStale && (
+				<p className="report-filters__stale-message" role="status">
+					最新の一覧を取得できませんでした
+				</p>
+			)}
 		</div>
 	);
 }

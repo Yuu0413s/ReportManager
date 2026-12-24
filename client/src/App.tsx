@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
 	ApiResponseError,
 	deleteReport,
@@ -19,9 +19,13 @@ import { ReportUploadPanel } from "./components/ReportUploadPanel.tsx";
 type ReportsState =
 	| { status: "loading" }
 	| { status: "failed" }
-	| { status: "loaded"; reports: ReportResponse[] };
+	// isStale は、取り直しに失敗して前の一覧を出したままにしているか
+	| { status: "loaded"; reports: ReportResponse[]; isStale: boolean };
 
 const loadingState: ReportsState = { status: "loading" };
+
+// もう1人の変更を自分の画面に出すまでの間隔
+const autoReloadIntervalMilliseconds = 30_000;
 
 // 応答の Content-Disposition からファイル名が取れなかったときの名前
 const fallbackReportFileName = "作業報告書.docx";
@@ -32,11 +36,12 @@ export default function App() {
 	const [facility, setFacility] = useState<string | null>(null);
 	const [sort, setSort] = useState<ReportSortOrder>("newest");
 	const [reportsState, setReportsState] = useState<ReportsState>(loadingState);
-	const [facilities, setFacilities] = useState<string[]>([]);
+	// null は、まだ一度も読み終えていない状態
+	const [facilities, setFacilities] = useState<string[] | null>(null);
 	const [isFacilitiesFailed, setIsFacilitiesFailed] = useState(false);
 	// 報告書を上げた・置き換えたとき（ReportUploadPanel）、消したとき・開こうとしたら行が無かったとき（reloadWithoutReport）、
-	// 保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）に 1 増やし、
-	// 一覧と施設名の一覧を読み直させる
+	// 保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）、前の読み込みを始めてから30秒たったとき（一覧を読む effect）に
+	// 1 増やし、一覧と施設名の一覧を読み直させる
 	const [reloadKey, setReloadKey] = useState(0);
 	// 保存・削除が終わるまで、その行の入力を押せなくする。続けて2つ変えたとき、前の保存の失敗で元に戻すと、あとの変更まで消えるため。
 	// 削除の送信中は、消している行への保存（PATCH）が 404 になるため（deleteReportAndReload）
@@ -56,16 +61,26 @@ export default function App() {
 	const [operationErrorMessage, setOperationErrorMessage] = useState<
 		string | null
 	>(null);
-	// 一覧の読み直しの応答がまだ届いていないか。保存が終わった時点で届いていなければ、読み直しをやり直す（saveReportChanges）
+	// 一覧の読み直しの応答がまだ届いていないか。保存が終わった時点で届いていなければ、読み直しをやり直す（saveReportChanges）。
+	// 30秒たっても応答が無いことを見分けるのにも使う（一覧を読む effect）
 	const isReportsLoadingRef = useRef(false);
 	// 今の一覧の読み直しを止める道具。保存・削除のあと、effect の後片付けを待たずにその場で止めるために持っておく（saveReportChanges・reloadWithoutReport）
 	const reportsAbortControllerRef = useRef<AbortController | null>(null);
+	// 備考のポップアップを開いている間と、金額欄にカーソルがある間（ReportTable が知らせる）
+	const [isEditing, setIsEditing] = useState(false);
+	const isPageVisible = useSyncExternalStore(
+		subscribeToPageVisibility,
+		isDocumentVisible,
+	);
+	const isReloadPaused = isEditing || !isPageVisible;
 
-	// 施設や並び順を変えても施設名の一覧は変わらないので、読み直すのは報告書を上げた・置き換えた・消したときと、
-	// 保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）だけ。
-	// 一覧の自動更新のとき（#7）に取り直す処理は、その Issue で作る
+	// 一覧と同じきっかけ（reloadKey と isReloadPaused）で読み直す。もう1人が上げた・消した施設もプルダウンに出すため。
+	// 施設や並び順を変えても施設名の一覧は変わらないので、そのときは読み直さない
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は中で使わないが、変わったときに読み直すために入れている
 	useEffect(() => {
+		if (isReloadPaused) {
+			return;
+		}
 		const controller = new AbortController();
 		fetchFacilities(controller.signal)
 			.then((facilityNames) => {
@@ -79,13 +94,22 @@ export default function App() {
 				}
 			});
 		return () => controller.abort();
-	}, [reloadKey]);
+	}, [reloadKey, isReloadPaused]);
 
 	// 後片付けで止めるのは、プルダウンを続けて変えたとき、前の条件の応答があとから届いて
 	// 一覧を上書きし、プルダウンと一覧が食い違うのを防ぐため。
-	// reloadKey で読み直すときは、条件が同じなので前の一覧を出したままにする（読み込み中…に戻すと表が消えて位置がずれる）
+	// reloadKey で読み直すときは、条件が同じなので前の一覧を出したままにする（読み込み中…に戻すと表が消えて位置がずれる）。
+	// 書いている間と画面が見えていない間は、読まずに終わる。30秒のタイマーだけを止めないのは、途中だった読み込みや
+	// アップロードなどによる読み直しが届くと、金額欄が作り直されて入力中の値が消えるため。
+	// 入力中の金額欄だけを守る案は、もう1人が指示を変えるか行を消すと金額欄ごと消えるので採らなかった。
+	// 止める理由が無くなると effect が動き直し、すぐに読み直す
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は中で使わないが、変わったときに読み直すために入れている
 	useEffect(() => {
+		if (isReloadPaused) {
+			// 止めた読み込みの次が始まらないので、ここで戻さないと「途中」のままに見える
+			isReportsLoadingRef.current = false;
+			return;
+		}
 		const controller = new AbortController();
 		reportsAbortControllerRef.current = controller;
 		isReportsLoadingRef.current = true;
@@ -104,6 +128,7 @@ export default function App() {
 						current,
 						savingReportIdsRef.current,
 					),
+					isStale: false,
 				}));
 			})
 			.catch(() => {
@@ -111,20 +136,35 @@ export default function App() {
 				// 読み込み中の印も、止めたあとに始まった次の読み込みのものなので触らない
 				if (!controller.signal.aborted) {
 					isReportsLoadingRef.current = false;
-					setReportsState({ status: "failed" });
+					setReportsState(toLoadFailedState);
 				}
 			});
-		return () => controller.abort();
-	}, [facility, sort, reloadKey]);
+		// setInterval にしないのは、条件を変えたり保存したりして読み直したときも、そこから30秒を数え直すため
+		const reloadTimeoutId = setTimeout(() => {
+			// 30秒たっても応答が無ければ失敗として知らせる。次の読み直しが abort() で止めるので、catch では失敗にならないため
+			if (isReportsLoadingRef.current) {
+				setReportsState(toLoadFailedState);
+			}
+			setReloadKey((currentKey) => currentKey + 1);
+		}, autoReloadIntervalMilliseconds);
+		return () => {
+			clearTimeout(reloadTimeoutId);
+			controller.abort();
+		};
+	}, [facility, sort, reloadKey, isReloadPaused]);
 
 	// 施設名の一覧を読み直したとき、選んでいる施設が無くなっていたら（その施設の最後の報告書を消したなど）絞り込みを「すべて」に戻す。
 	// 戻さないと、プルダウンは選べる値に無いので「すべて」に見えるのに、一覧はその施設で絞ったまま 0 件になる。
 	// 削除の処理の中で「最後の1件だったか」を数えないのは、一覧が全件を持っているとは限らず、もう1人の削除にも効かないため。
-	// 読み終える前の facilities（[]）のときは facility も null（施設は読み終えた一覧からしか選べない）なので、読み終えたかの印は持たない。
+	// 一度も読み終えていない（null）ときは、無くなったかを判断できないので戻さない。
 	// 施設名の一覧の読み込みに失敗したときは facilities が前のまま変わらないので、戻さない
 	// biome-ignore lint/correctness/useExhaustiveDependencies: selectFacility は描画のたびに作り直すが、中身は state の setter だけで変わらない
 	useEffect(() => {
-		if (facility !== null && !facilities.includes(facility)) {
+		if (
+			facility !== null &&
+			facilities !== null &&
+			!facilities.includes(facility)
+		) {
 			selectFacility(null);
 		}
 	}, [facilities, facility]);
@@ -289,14 +329,21 @@ export default function App() {
 		setOperationErrorMessage("金額は0以上の整数で入れてください");
 	}
 
+	const isFacilitiesUnavailable = facilities === null && isFacilitiesFailed;
+	const isListStale =
+		reportsState.status === "loaded" &&
+		!isFacilitiesUnavailable &&
+		(reportsState.isStale || isFacilitiesFailed);
+
 	return (
 		<main className="report-page">
 			<h1 className="report-page__heading">作業報告書の管理</h1>
 			<ReportUploadPanel onReportsChanged={reloadReportsAndFacilities} />
 			<ReportFilters
-				facilities={facilities}
+				facilities={facilities ?? []}
 				facility={facility}
 				sort={sort}
+				isListStale={isListStale}
 				onFacilityChanged={selectFacility}
 				onSortChanged={selectSort}
 			/>
@@ -307,13 +354,14 @@ export default function App() {
 			)}
 			<ReportsContent
 				reportsState={reportsState}
-				isFacilitiesFailed={isFacilitiesFailed}
+				isFacilitiesUnavailable={isFacilitiesUnavailable}
 				savingReportIds={savingReportIds}
 				openingReportIds={openingReportIds}
 				onReportChangesRequested={saveReportChanges}
 				onInvalidAmountEntered={showInvalidAmountError}
 				onReportFileOpenRequested={openReportFile}
 				onReportDeleteRequested={deleteReportAndReload}
+				onEditingChanged={setIsEditing}
 			/>
 		</main>
 	);
@@ -321,16 +369,17 @@ export default function App() {
 
 function ReportsContent({
 	reportsState,
-	isFacilitiesFailed,
+	isFacilitiesUnavailable,
 	savingReportIds,
 	openingReportIds,
 	onReportChangesRequested,
 	onInvalidAmountEntered,
 	onReportFileOpenRequested,
 	onReportDeleteRequested,
+	onEditingChanged,
 }: {
 	reportsState: ReportsState;
-	isFacilitiesFailed: boolean;
+	isFacilitiesUnavailable: boolean;
 	savingReportIds: ReadonlySet<number>;
 	openingReportIds: ReadonlySet<number>;
 	onReportChangesRequested: (
@@ -344,10 +393,12 @@ function ReportsContent({
 		reportLabel: string,
 	) => void;
 	onReportDeleteRequested: (report: ReportResponse) => void;
+	onEditingChanged: (isEditing: boolean) => void;
 }) {
-	// 施設名の一覧の失敗も、一覧の失敗と同じ場所・同じ文言で出す。
-	// 出さないと、プルダウンが「すべて」だけになり、絞り込めない理由が分からない
-	if (isFacilitiesFailed || reportsState.status === "failed") {
+	// 施設名の一覧を一度も読めていないときの失敗も、一覧の失敗と同じ場所・同じ文言で出す。
+	// 出さないと、プルダウンが「すべて」だけになり、絞り込めない理由が分からない。
+	// 一度でも読めていれば、前の施設名で絞り込めるので表を消さず、取り直しの失敗として知らせる（isListStale）
+	if (isFacilitiesUnavailable || reportsState.status === "failed") {
 		return <p className="report-message">一覧を読み込めませんでした</p>;
 	}
 	if (reportsState.status === "loading") {
@@ -365,8 +416,27 @@ function ReportsContent({
 			onInvalidAmountEntered={onInvalidAmountEntered}
 			onReportFileOpenRequested={onReportFileOpenRequested}
 			onReportDeleteRequested={onReportDeleteRequested}
+			onEditingChanged={onEditingChanged}
 		/>
 	);
+}
+
+// 出している一覧があれば残し、古いことだけを知らせる。まだ一覧が無ければ、失敗の文を出す。
+// 一覧を残しても条件と食い違わないのは、条件を変えると読み込み中に戻る（selectFacility・selectSort）ため
+function toLoadFailedState(current: ReportsState): ReportsState {
+	return current.status === "loaded"
+		? { ...current, isStale: true }
+		: { status: "failed" };
+}
+
+function subscribeToPageVisibility(onVisibilityChanged: () => void) {
+	document.addEventListener("visibilitychange", onVisibilityChanged);
+	return () =>
+		document.removeEventListener("visibilitychange", onVisibilityChanged);
+}
+
+function isDocumentVisible(): boolean {
+	return document.visibilityState === "visible";
 }
 
 // 保存中（markSaving）と取得中（markOpening）の ID の集まりを、元の集まりを変えずに作り直す。
