@@ -70,8 +70,8 @@ export function ReportTable({
 	const [focusedAmountReportId, setFocusedAmountReportId] = useState<
 		number | null
 	>(null);
-	// 真偽だけを持たないのは、行が消えると onBlur が届かないことがあり、自動の取り直しが止まったままになるため。
-	// ポップアップと同じく、その行が今の一覧にあるかも見る
+	// 真偽だけを持たないのは、別の行の金額欄へ移ったとき、前の欄の遅れた知らせで、今の欄まで離れたことにしないため。
+	// ポップアップと同じく、その行が今の一覧にあるかも見る（消えた行の ID が残っても、自動の読み直しを止めない）
 	const isEditing =
 		editingNoteReport !== undefined ||
 		reports.some((report) => report.id === focusedAmountReportId);

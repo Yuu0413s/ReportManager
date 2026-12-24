@@ -40,7 +40,7 @@ export default function App() {
 	const [facilities, setFacilities] = useState<string[] | null>(null);
 	const [isFacilitiesFailed, setIsFacilitiesFailed] = useState(false);
 	// 報告書を上げた・置き換えたとき（ReportUploadPanel）、消したとき・開こうとしたら行が無かったとき（reloadWithoutReport）、
-	// 保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）、前の読み込みを始めてから30秒たったとき（一覧を読む effect）に
+	// 保存が終わっても一覧の読み直しが届いていないとき（saveReportChanges）、前の読み込みを始めてから autoReloadIntervalMilliseconds たったとき（一覧を読む effect）に
 	// 1 増やし、一覧と施設名の一覧を読み直させる
 	const [reloadKey, setReloadKey] = useState(0);
 	// 保存・削除が終わるまで、その行の入力を押せなくする。続けて2つ変えたとき、前の保存の失敗で元に戻すと、あとの変更まで消えるため。
@@ -62,7 +62,7 @@ export default function App() {
 		string | null
 	>(null);
 	// 一覧の読み直しの応答がまだ届いていないか。保存が終わった時点で届いていなければ、読み直しをやり直す（saveReportChanges）。
-	// 30秒たっても応答が無いことを見分けるのにも使う（一覧を読む effect）
+	// 次の自動の読み直しの時間になっても応答が無いことを見分けるのにも使う（一覧を読む effect）
 	const isReportsLoadingRef = useRef(false);
 	// 今の一覧の読み直しを止める道具。保存・削除のあと、effect の後片付けを待たずにその場で止めるために持っておく（saveReportChanges・reloadWithoutReport）
 	const reportsAbortControllerRef = useRef<AbortController | null>(null);
@@ -99,8 +99,9 @@ export default function App() {
 	// 後片付けで止めるのは、プルダウンを続けて変えたとき、前の条件の応答があとから届いて
 	// 一覧を上書きし、プルダウンと一覧が食い違うのを防ぐため。
 	// reloadKey で読み直すときは、条件が同じなので前の一覧を出したままにする（読み込み中…に戻すと表が消えて位置がずれる）。
-	// 書いている間と画面が見えていない間は、読まずに終わる。30秒のタイマーだけを止めないのは、途中だった読み込みや
-	// アップロードなどによる読み直しが届くと、金額欄が作り直されて入力中の値が消えるため。
+	// 書いている間と画面が見えていない間は、読まずに終わる。自動の読み直しのタイマーだけを止めないのは、途中だった読み込みや
+	// アップロードなどによる読み直しが届いたとき、もう1人が金額を変えていると金額欄が作り直され（ReportTable の key）、
+	// 行を消していると金額欄や備考のポップアップごと消えて、書きかけの内容が失われるため。
 	// 入力中の金額欄だけを守る案は、もう1人が指示を変えるか行を消すと金額欄ごと消えるので採らなかった。
 	// 止める理由が無くなると effect が動き直し、すぐに読み直す
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は中で使わないが、変わったときに読み直すために入れている
@@ -116,7 +117,7 @@ export default function App() {
 		fetchReports({ facility, sort, signal: controller.signal })
 			.then((reports) => {
 				// 読み終えたあとに abort() しても Promise は失敗にならないので、止めた読み込みの一覧はここで捨てる。
-				// 読み込み中の印は、止めたあとに始まった次の読み込みのものなので触らない
+				// 読み込み中の印は、止めた側（次の読み込みか、上の isReloadPaused の分岐）が付け直すので触らない
 				if (controller.signal.aborted) {
 					return;
 				}
@@ -132,16 +133,16 @@ export default function App() {
 				}));
 			})
 			.catch(() => {
-				// abort() で止めた読み込み（条件を変えた・読み直しをやり直した）は失敗にしない。
-				// 読み込み中の印も、止めたあとに始まった次の読み込みのものなので触らない
+				// abort() で止めた読み込み（条件を変えた・読み直しをやり直した・書き始めた・画面が見えなくなった）は失敗にしない。
+				// 読み込み中の印に触らないのは、上の then と同じ理由
 				if (!controller.signal.aborted) {
 					isReportsLoadingRef.current = false;
 					setReportsState(toLoadFailedState);
 				}
 			});
-		// setInterval にしないのは、条件を変えたり保存したりして読み直したときも、そこから30秒を数え直すため
+		// setInterval にしないのは、条件を変えたり保存したりして読み直したときも、そこから間隔を数え直すため
 		const reloadTimeoutId = setTimeout(() => {
-			// 30秒たっても応答が無ければ失敗として知らせる。次の読み直しが abort() で止めるので、catch では失敗にならないため
+			// この時間になっても応答が無ければ失敗として知らせる。次の読み直しが abort() で止めるので、catch では失敗にならないため
 			if (isReportsLoadingRef.current) {
 				setReportsState(toLoadFailedState);
 			}

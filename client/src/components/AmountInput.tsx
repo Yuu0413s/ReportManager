@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 // 入力欄の初めの文字列を、区切った形（12,000）にする。触らずに離れても , は読むときに取り除くので、同じ値として扱われ保存は走らない
 const amountFormat = new Intl.NumberFormat("ja-JP");
@@ -30,6 +30,13 @@ export function AmountInput({
 	onBlurred: () => void;
 }) {
 	const [amountText, setAmountText] = useState(() => toAmountText(amount));
+
+	// カーソルがあるまま欄が消える（key が変わって作り直される・行が消える）と onBlur が届かないので、消えるときにも離れたことを知らせる。
+	// 知らせないと書いている途中とみなされ続け、一覧の自動の読み直しが止まったままになる
+	// biome-ignore lint/correctness/useExhaustiveDependencies: onBlurred は描画のたびに作り直されるので、依存に入れると、入力中の描画のたびに離れたことになる
+	useEffect(() => {
+		return () => onBlurred();
+	}, []);
 
 	function commitAmount() {
 		const parsedAmount = parseAmountText(amountText);
