@@ -33,7 +33,7 @@ export function AmountInput({
 
 	// カーソルがあるまま欄が消える（key が変わって作り直される・行が消える）と onBlur が届かないので、消えるときにも離れたことを知らせる。
 	// 知らせないと書いている途中とみなされ続け、一覧の自動の読み直しが止まったままになる
-	// biome-ignore lint/correctness/useExhaustiveDependencies: onBlurred は描画のたびに作り直されるので、依存に入れると、入力中の描画のたびに離れたことになる
+	// biome-ignore lint/correctness/useExhaustiveDependencies: onBlurred は親の描画のたびに作り直されるので、依存に入れると、カーソルを入れた直後の描画で離れたことになる。中身は行の ID と state の setter だけで変わらないので、初めのものを使い続けてよい
 	useEffect(() => {
 		return () => onBlurred();
 	}, []);
