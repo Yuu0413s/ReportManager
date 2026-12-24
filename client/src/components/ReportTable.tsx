@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type {
 	BillingInstruction,
 	ReportResponse,
@@ -76,8 +76,7 @@ export function ReportTable({
 		editingNoteReport !== undefined ||
 		reports.some((report) => report.id === focusedAmountReportId);
 
-	// useEffect にしないのは、知らせが届くまでに間が空き、金額欄に入った直後に届いた一覧で欄が作り直されて、カーソルが外れるため
-	useLayoutEffect(() => {
+	useEffect(() => {
 		onEditingChanged(isEditing);
 		return () => onEditingChanged(false);
 	}, [isEditing, onEditingChanged]);
@@ -183,8 +182,6 @@ export function ReportTable({
 								<td className="report-table__amount">
 									{canHaveAmount(report.billingInstruction) ? (
 										<AmountInput
-											// 保存の成功・失敗で金額が変わったら作り直し、入力中の文字列を新しい金額に合わせる
-											key={report.amount ?? "none"}
 											amount={report.amount}
 											isDisabled={isSaving}
 											label={`${reportLabel} の金額`}
