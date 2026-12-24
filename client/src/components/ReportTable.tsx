@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type {
 	BillingInstruction,
 	ReportResponse,
@@ -76,7 +76,8 @@ export function ReportTable({
 		editingNoteReport !== undefined ||
 		reports.some((report) => report.id === focusedAmountReportId);
 
-	useEffect(() => {
+	// useEffect にしないのは、知らせが届くまでに間が空き、金額欄に入った直後に届いた一覧で欄が作り直されて、カーソルが外れるため
+	useLayoutEffect(() => {
 		onEditingChanged(isEditing);
 		return () => onEditingChanged(false);
 	}, [isEditing, onEditingChanged]);
