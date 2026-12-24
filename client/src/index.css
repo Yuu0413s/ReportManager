@@ -94,6 +94,12 @@ body {
 	font-size: var(--font-size-table);
 }
 
+.report-filters__stale-message {
+	margin: 0;
+	align-self: center;
+	font-size: var(--font-size-table);
+}
+
 .report-filters__select,
 .report-table__select,
 .report-table__amount-input {

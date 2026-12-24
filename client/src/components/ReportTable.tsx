@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
 	BillingInstruction,
 	ReportResponse,
@@ -35,6 +35,7 @@ export function ReportTable({
 	onInvalidAmountEntered,
 	onReportFileOpenRequested,
 	onReportDeleteRequested,
+	onEditingChanged,
 }: {
 	reports: ReportResponse[];
 	savingReportIds: ReadonlySet<number>;
@@ -51,6 +52,8 @@ export function ReportTable({
 		reportLabel: string,
 	) => void;
 	onReportDeleteRequested: (report: ReportResponse) => void;
+	// 備考か金額を書いている間かどうか
+	onEditingChanged: (isEditing: boolean) => void;
 }) {
 	const [editingNoteReportId, setEditingNoteReportId] = useState<number | null>(
 		null,
@@ -64,6 +67,19 @@ export function ReportTable({
 	const deletingConfirmReport = reports.find(
 		(report) => report.id === deletingConfirmReportId,
 	);
+	const [focusedAmountReportId, setFocusedAmountReportId] = useState<
+		number | null
+	>(null);
+	// 真偽だけを持たないのは、別の行の金額欄へ移ったとき、前の欄の遅れた知らせで、今の欄まで離れたことにしないため。
+	// ポップアップと同じく、その行が今の一覧にあるかも見る（消えた行の ID が残っても、自動の読み直しを止めない）
+	const isEditing =
+		editingNoteReport !== undefined ||
+		reports.some((report) => report.id === focusedAmountReportId);
+
+	useEffect(() => {
+		onEditingChanged(isEditing);
+		return () => onEditingChanged(false);
+	}, [isEditing, onEditingChanged]);
 
 	function requestOptimisticSave(
 		report: ReportResponse,
@@ -166,8 +182,6 @@ export function ReportTable({
 								<td className="report-table__amount">
 									{canHaveAmount(report.billingInstruction) ? (
 										<AmountInput
-											// 保存の成功・失敗で金額が変わったら作り直し、入力中の文字列を新しい金額に合わせる
-											key={report.amount ?? "none"}
 											amount={report.amount}
 											isDisabled={isSaving}
 											label={`${reportLabel} の金額`}
@@ -175,6 +189,12 @@ export function ReportTable({
 												requestOptimisticSave(report, { amount })
 											}
 											onInvalidAmountEntered={onInvalidAmountEntered}
+											onFocused={() => setFocusedAmountReportId(report.id)}
+											onBlurred={() =>
+												setFocusedAmountReportId((currentId) =>
+													currentId === report.id ? null : currentId,
+												)
+											}
 										/>
 									) : (
 										emptyValueLabel
